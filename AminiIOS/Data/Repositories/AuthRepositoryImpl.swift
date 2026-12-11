@@ -11,7 +11,7 @@ private actor RefreshCoordinator {
         inFlight = task
         Task {
             _ = await task.result
-            await finishRefresh()
+            finishRefresh()
         }
         return try await task.value
     }
