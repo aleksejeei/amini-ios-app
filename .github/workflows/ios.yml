@@ -72,13 +72,28 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p build/test-logs
-          xcodebuild -project Amini.xcodeproj -scheme Amini -showdestinations 2>&1 | tee build/test-logs/destinations.log
-          DESTINATION_ID="$(sed -n 's/.*platform:iOS Simulator.*id:\([^,}]*\).*/\1/p' build/test-logs/destinations.log | head -1 | tr -d ' ')"
-          if [[ -z "$DESTINATION_ID" ]]; then
-            echo '::error::No available iOS Simulator destination was found'
+          xcrun simctl list runtimes 2>&1 | tee build/test-logs/simulator-runtimes.log
+          xcrun simctl list devices available 2>&1 | tee build/test-logs/simulator-devices.log
+          set +e
+          SELECTION="$(scripts/select-ios-simulator.py)"
+          SELECT_STATUS=$?
+          set -e
+          if [[ $SELECT_STATUS -eq 2 ]]; then
+            echo 'No compatible iOS Simulator runtime was found; downloading the platform runtime for the selected Xcode'
+            xcodebuild -downloadPlatform iOS 2>&1 | tee -a build/test-logs/simulator-runtimes.log
+            set +e
+            SELECTION="$(scripts/select-ios-simulator.py)"
+            SELECT_STATUS=$?
+            set -e
+          fi
+          if [[ $SELECT_STATUS -ne 0 || -z "$SELECTION" ]]; then
+            echo '::error::No usable iOS Simulator runtime/device type was found'
             exit 1
           fi
-          echo "Using simulator destination id: $DESTINATION_ID"
+          read -r RUNTIME_IDENTIFIER DEVICE_TYPE_IDENTIFIER <<< "$SELECTION"
+          DEVICE_UDID="$(xcrun simctl create 'Amini CI iPhone' "$DEVICE_TYPE_IDENTIFIER" "$RUNTIME_IDENTIFIER")"
+          echo "Created simulator $DEVICE_UDID using runtime $RUNTIME_IDENTIFIER and device type $DEVICE_TYPE_IDENTIFIER"
+          DESTINATION_ID="$DEVICE_UDID"
           set +e
           xcodebuild test \
             -project Amini.xcodeproj \

@@ -16,3 +16,7 @@ xcuserdata/
 
 # macOS / editor noise
 .DS_Store
+
+# Python helper-script caches
+__pycache__/
+*.pyc
