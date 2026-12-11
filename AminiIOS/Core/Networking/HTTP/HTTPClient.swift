@@ -93,14 +93,16 @@ final class HTTPClient: @unchecked Sendable {
     ) async throws -> Response {
         do {
             let (data, response) = try await perform(path: path, method: method, query: query, body: body, requiresAuth: requiresAuth)
-            if response.statusCode == 401, requiresAuth {
-                if !isRetry, let refreshHandler {
+            if response.statusCode == 401 {
+                if requiresAuth, !isRetry, let refreshHandler {
                     let refreshed = try await refreshHandler()
                     if refreshed {
                         return try await send(path: path, method: method, query: query, body: body, requiresAuth: requiresAuth, isRetry: true)
                     }
                 }
-                await authenticationFailureHandler?()
+                if requiresAuth || path == "/auth/refresh" {
+                    await authenticationFailureHandler?()
+                }
             }
             try validate(data: data, response: response)
             if data.isEmpty {
@@ -124,15 +126,17 @@ final class HTTPClient: @unchecked Sendable {
     ) async throws {
         do {
             let (data, response) = try await perform(path: path, method: method, query: [], body: body, requiresAuth: requiresAuth)
-            if response.statusCode == 401, requiresAuth {
-                if !isRetry, let refreshHandler {
+            if response.statusCode == 401 {
+                if requiresAuth, !isRetry, let refreshHandler {
                     let refreshed = try await refreshHandler()
                     if refreshed {
                         try await sendVoid(path: path, method: method, body: body, requiresAuth: requiresAuth, isRetry: true)
                         return
                     }
                 }
-                await authenticationFailureHandler?()
+                if requiresAuth || path == "/auth/refresh" {
+                    await authenticationFailureHandler?()
+                }
             }
             try validate(data: data, response: response)
         } catch {

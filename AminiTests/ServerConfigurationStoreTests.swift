@@ -8,6 +8,11 @@ final class ServerConfigurationStoreTests: XCTestCase {
         XCTAssertTrue(ServerConfigurationStore.isValid(URL(string: "http://192.168.1.20:8000")!))
     }
 
+    func testPrivateIPv6HTTPURLsAreAccepted() {
+        XCTAssertTrue(ServerConfigurationStore.isValid(URL(string: "http://[fd00::1]:8000")!))
+        XCTAssertTrue(ServerConfigurationStore.isValid(URL(string: "http://[fe80::1]:8000")!))
+    }
+
     func testPublicHTTPIsRejected() {
         XCTAssertFalse(ServerConfigurationStore.isValid(URL(string: "http://chat.example.com")!))
         XCTAssertFalse(ServerConfigurationStore.isValid(URL(string: "ftp://chat.example.com")!))

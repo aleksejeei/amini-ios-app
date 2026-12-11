@@ -52,6 +52,9 @@ final class ServerConfigurationStore: @unchecked Sendable {
         if host == "localhost" || host == "127.0.0.1" || host == "::1" || host.hasSuffix(".local") {
             return true
         }
+        if host.contains(":"), host.hasPrefix("fe80:") || host.hasPrefix("fc") || host.hasPrefix("fd") {
+            return true
+        }
         let parts = host.split(separator: ".").compactMap { Int($0) }
         guard parts.count == 4 else { return false }
         if parts[0] == 10 || parts[0] == 127 || (parts[0] == 169 && parts[1] == 254) {

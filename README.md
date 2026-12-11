@@ -55,7 +55,7 @@ Workflow `.github/workflows/ios.yml`:
 - `IOS_PROVISIONING_PROFILE` — base64 `.mobileprovision`;
 - `IOS_TEAM_ID` — Apple Developer Team ID.
 
-При ручном запуске выберите `export_method` (`ad-hoc` используется по умолчанию для distribution certificate; также доступны `development`, `enterprise` и `app-store-connect`) и при необходимости задайте `api_base_url`.
+При ручном запуске выберите `export_method` (`ad-hoc` используется по умолчанию для distribution certificate; также доступны `enterprise` и `app-store-connect`) и при необходимости задайте `api_base_url`.
 
 ## Архитектура
 

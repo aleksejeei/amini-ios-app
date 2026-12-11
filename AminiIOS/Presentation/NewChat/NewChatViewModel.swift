@@ -105,6 +105,10 @@ final class NewChatViewModel: ObservableObject {
             state.errorMessage = "Выберите хотя бы одного участника."
             return
         }
+        guard state.selectedUserIDs.count <= 49 else {
+            state.errorMessage = "В группе может быть не более 50 участников, включая вас."
+            return
+        }
         state.isCreatingGroup = true
         state.errorMessage = nil
         Task { [weak self] in

@@ -50,6 +50,10 @@ actor MessageRepositoryImpl: MessageRepository {
         bus.stream()
     }
 
+    func isConnected() -> Bool {
+        realtimeConnected
+    }
+
     func start() {
         guard listenerTask == nil else { return }
         let stream = realtimeService.events()
@@ -62,6 +66,7 @@ actor MessageRepositoryImpl: MessageRepository {
     }
 
     func stop() {
+        realtimeConnected = false
         listenerTask?.cancel()
         listenerTask = nil
     }

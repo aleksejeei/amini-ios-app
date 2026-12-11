@@ -45,12 +45,8 @@ final class AppContainer: ObservableObject {
             deviceNameProvider: { deviceName }
         )
         httpClient.refreshHandler = {
-            do {
-                _ = try await authRepository.refreshSession()
-                return true
-            } catch {
-                return false
-            }
+            _ = try await authRepository.refreshSession()
+            return true
         }
 
         let realtimeService = RealtimeService(
@@ -164,6 +160,8 @@ final class AppContainer: ObservableObject {
         let deviceID = await sessionStore.deviceID() ?? profileStore.loadDeviceID()
         await messageRepositoryImpl.stop()
         await realtimeService.stop()
+        await sessionStore.clear()
+        profileStore.clearSessionMetadata()
         httpClient.clearCookies()
         await clearLocalMessageCaches()
         if let deviceID {

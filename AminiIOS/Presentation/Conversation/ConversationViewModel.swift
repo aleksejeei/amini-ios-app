@@ -100,7 +100,7 @@ final class ConversationViewModel: ObservableObject {
                 }
                 if let chatID = self.resolvedChatID {
                     self.state.messages = await self.messageRepository.cachedMessages(chatID: chatID)
-                    if let last = self.state.messages.last(where: { !$0.id.hasPrefix("local-") }) {
+                    if let last = self.state.messages.last(where: { !$0.isOutgoing && !$0.id.hasPrefix("local-") }) {
                         await self.messageRepository.markAsRead(chatID: chatID, upToMessageID: last.id)
                     }
                 }

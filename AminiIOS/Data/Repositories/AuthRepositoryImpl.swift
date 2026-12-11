@@ -9,14 +9,15 @@ private actor RefreshCoordinator {
         }
         let task = Task { try await operation() }
         inFlight = task
-        do {
-            let response = try await task.value
-            inFlight = nil
-            return response
-        } catch {
-            inFlight = nil
-            throw error
+        Task {
+            _ = await task.result
+            await finishRefresh()
         }
+        return try await task.value
+    }
+
+    private func finishRefresh() {
+        inFlight = nil
     }
 }
 
@@ -110,19 +111,20 @@ final class AuthRepositoryImpl: AuthRepository, @unchecked Sendable {
               let user = (await sessionStore.user()) ?? explicitUser ?? profileStore.loadUser() else {
             throw AppError.missingSession
         }
+        let initialLifecycleVersion = await sessionStore.sessionLifecycleVersion()
         let response = try await refreshCoordinator.refresh { [authAPI] in
             try await authAPI.refresh()
         }
         let expiresAt = Date().addingTimeInterval(TimeInterval(response.expires_in))
-        if await sessionStore.currentSession() != nil {
-            await sessionStore.updateAccessToken(response.access_token, expiresAt: expiresAt)
-        } else {
-            await sessionStore.setSession(AuthSession(
-                user: user,
-                deviceID: deviceID,
-                accessToken: response.access_token,
-                expiresAt: expiresAt
-            ))
+        let applyResult = await sessionStore.applyRefreshedSession(
+            user: user,
+            deviceID: deviceID,
+            accessToken: response.access_token,
+            expiresAt: expiresAt,
+            expectedLifecycleVersion: initialLifecycleVersion
+        )
+        guard applyResult != .changed else {
+            throw AppError.missingSession
         }
         try? await ensureDeviceKeyRegistered()
         return user
