@@ -1,0 +1,18 @@
+# API documentation is supplied locally and is not part of the app repository.
+docs-api/
+
+# Generated Xcode project and build outputs
+Amini.xcodeproj/
+AminiIOS/Resources/Info.plist
+build/
+DerivedData/
+.tools/
+.verification/
+
+# Xcode user data
+xcuserdata/
+*.xcuserstate
+*.xcuserdatad/
+
+# macOS / editor noise
+.DS_Store

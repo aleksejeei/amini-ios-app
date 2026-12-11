@@ -1,0 +1,239 @@
+name: iOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "Production API base URL embedded into the app"
+        required: false
+        type: string
+      sign_ipa:
+        description: "Create a signed IPA using repository secrets"
+        required: false
+        type: boolean
+        default: false
+      export_method:
+        description: "Export method for signed builds"
+        required: false
+        type: choice
+        default: ad-hoc
+        options:
+          - development
+          - ad-hoc
+          - enterprise
+          - app-store-connect
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Generate Xcode project
+        run: ./scripts/generate-project.sh
+
+      - name: Prepare build arguments
+        id: args
+        shell: bash
+        env:
+          API_BASE_URL_INPUT: ${{ inputs.api_base_url }}
+        run: |
+          API_BASE="$API_BASE_URL_INPUT"
+          if [[ -n "$API_BASE" ]]; then
+            case "$API_BASE" in
+              http://*|https://*) ;;
+              *) echo "api_base_url must start with http:// or https://" >&2; exit 1 ;;
+            esac
+            if [[ "$API_BASE" == *[[:space:]]* || "$API_BASE" == *"?"* || "$API_BASE" == *"#"* || "$API_BASE" == *"@"* ]]; then
+              echo "api_base_url must not contain whitespace, userinfo, query, or fragment" >&2
+              exit 1
+            fi
+            printf 'api_base_arg=AMINI_API_BASE_URL=%s\n' "$API_BASE" >> "$GITHUB_OUTPUT"
+          else
+            printf 'api_base_arg=\n' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run unit tests
+        run: |
+          xcodebuild test \
+            -project Amini.xcodeproj \
+            -scheme Amini \
+            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
+            -only-testing:AminiTests \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Archive unsigned app
+        if: ${{ !inputs.sign_ipa }}
+        shell: bash
+        env:
+          API_BASE_ARG: ${{ steps.args.outputs.api_base_arg }}
+        run: |
+          EXTRA_ARGS=()
+          if [[ -n "$API_BASE_ARG" ]]; then
+            EXTRA_ARGS+=("$API_BASE_ARG")
+          fi
+          xcodebuild archive \
+            -project Amini.xcodeproj \
+            -scheme Amini \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/Amini.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
+
+      - name: Package unsigned IPA
+        if: ${{ !inputs.sign_ipa }}
+        shell: bash
+        run: |
+          rm -rf build/unsigned-ipa
+          mkdir -p build/unsigned-ipa/Payload
+          cp -R build/Amini.xcarchive/Products/Applications/Amini.app build/unsigned-ipa/Payload/
+          (cd build/unsigned-ipa && zip -qry ../Amini-unsigned.ipa Payload)
+          cp build/Amini-unsigned.ipa build/Amini.ipa
+
+      - name: Decode signing assets
+        if: ${{ inputs.sign_ipa }}
+        shell: bash
+        env:
+          IOS_DISTRIBUTION_CERTIFICATE_P12: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_P12 }}
+          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/signing "$HOME/Library/MobileDevice/Provisioning Profiles"
+          printf '%s' "$IOS_DISTRIBUTION_CERTIFICATE_P12" | base64 -D > build/signing/dist.p12
+          printf '%s' "$IOS_PROVISIONING_PROFILE" | base64 -D > "build/signing/profile.mobileprovision"
+          cp build/signing/profile.mobileprovision "$HOME/Library/MobileDevice/Provisioning Profiles/Amini.mobileprovision"
+
+      - name: Configure keychain
+        if: ${{ inputs.sign_ipa }}
+        shell: bash
+        env:
+          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          printf 'keychain_password=%s\n' "$KEYCHAIN_PASSWORD" >> "$GITHUB_ENV"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" build-signing.keychain-db
+          security set-keychain-settings -lut 21600 build-signing.keychain-db
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" build-signing.keychain-db
+          security import build/signing/dist.p12 \
+            -k build-signing.keychain-db \
+            -P "$IOS_DISTRIBUTION_CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" build-signing.keychain-db
+          security list-keychains -d user -s build-signing.keychain-db $(security list-keychains -d user | tr -d '"')
+          security default-keychain -d user -s build-signing.keychain-db
+
+      - name: Read provisioning profile
+        if: ${{ inputs.sign_ipa }}
+        id: profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          security cms -D -i build/signing/profile.mobileprovision > build/signing/profile.plist
+          PROFILE_NAME="$(/usr/libexec/PlistBuddy -c 'Print :Name' build/signing/profile.plist)"
+          PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' build/signing/profile.plist)"
+          printf 'name=%s\n' "$PROFILE_NAME" >> "$GITHUB_OUTPUT"
+          printf 'uuid=%s\n' "$PROFILE_UUID" >> "$GITHUB_OUTPUT"
+
+      - name: Archive signed app
+        if: ${{ inputs.sign_ipa }}
+        shell: bash
+        env:
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          API_BASE_ARG: ${{ steps.args.outputs.api_base_arg }}
+          PROVISIONING_PROFILE_NAME: ${{ steps.profile.outputs.name }}
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [[ -n "$API_BASE_ARG" ]]; then
+            EXTRA_ARGS+=("$API_BASE_ARG")
+          fi
+          xcodebuild archive \
+            -project Amini.xcodeproj \
+            -scheme Amini \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/Amini.xcarchive \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY='Apple Distribution' \
+            DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROVISIONING_PROFILE_NAME" \
+            ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
+
+      - name: Create export options
+        if: ${{ inputs.sign_ipa }}
+        shell: bash
+        env:
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          PROVISIONING_PROFILE_NAME: ${{ steps.profile.outputs.name }}
+        run: |
+          set -euo pipefail
+          cat > build/ExportOptions.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>${{ inputs.export_method }}</string>
+            <key>teamID</key><string>$IOS_TEAM_ID</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>com.amini.ios</key><string>$PROVISIONING_PROFILE_NAME</string>
+            </dict>
+            <key>compileBitcode</key><false/>
+            <key>stripSwiftSymbols</key><true/>
+          </dict>
+          </plist>
+          PLIST
+
+      - name: Export signed IPA
+        if: ${{ inputs.sign_ipa }}
+        shell: bash
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath build/Amini.xcarchive \
+            -exportPath build/export \
+            -exportOptionsPlist build/ExportOptions.plist
+          cp build/export/Amini.ipa build/Amini.ipa
+
+      - name: Clean up signing keychain
+        if: ${{ always() && inputs.sign_ipa }}
+        shell: bash
+        run: |
+          security default-keychain -d user -s login.keychain-db || true
+          security delete-keychain build-signing.keychain-db || true
+          rm -rf build/signing
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Amini-ipa
+          path: build/Amini.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload xcarchive artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Amini-xcarchive
+          path: build/Amini.xcarchive
+          if-no-files-found: error
+          retention-days: 7
