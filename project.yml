@@ -87,7 +87,7 @@ schemes:
     build:
       targets:
         Amini: all
-        AminiTests: test
+        AminiTests: [test]
     run:
       config: Debug
     test:

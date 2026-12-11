@@ -22,7 +22,7 @@ enum ChatMapper {
         )
     }
 
-    static func domain(_ dto: GroupDTO) -> Group {
-        Group(chatID: dto.chatID, name: dto.name ?? "Группа", memberIDs: dto.memberIDs)
+    static func domain(_ dto: GroupDTO) -> GroupDetails {
+        GroupDetails(chatID: dto.chatID, name: dto.name ?? "Группа", memberIDs: dto.memberIDs)
     }
 }

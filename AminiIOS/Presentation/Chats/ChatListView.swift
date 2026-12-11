@@ -1,5 +1,6 @@
 import SwiftUI
 
+@MainActor
 struct ChatListView: View {
     @EnvironmentObject private var container: AppContainer
     @StateObject private var viewModel: ChatListViewModel

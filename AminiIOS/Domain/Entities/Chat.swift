@@ -50,7 +50,7 @@ struct Chat: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
-struct Group: Hashable, Sendable {
+struct GroupDetails: Hashable, Sendable {
     let chatID: String
     let name: String
     let memberIDs: [String]

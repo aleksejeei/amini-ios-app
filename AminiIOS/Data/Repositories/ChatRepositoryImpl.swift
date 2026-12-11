@@ -40,7 +40,7 @@ final class ChatRepositoryImpl: ChatRepository, @unchecked Sendable {
         return chat
     }
 
-    func group(chatID: String) async throws -> Group {
+    func group(chatID: String) async throws -> GroupDetails {
         let dto = try await chatAPI.group(chatID: chatID)
         return ChatMapper.domain(dto)
     }

@@ -1,5 +1,6 @@
 import SwiftUI
 
+@MainActor
 struct ConversationView: View {
     @StateObject private var viewModel: ConversationViewModel
 

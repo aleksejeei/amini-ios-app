@@ -1,5 +1,6 @@
 import SwiftUI
 
+@MainActor
 struct NewChatView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var viewModel: NewChatViewModel

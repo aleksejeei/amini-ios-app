@@ -1,5 +1,6 @@
 import SwiftUI
 
+@MainActor
 struct RootView: View {
     @EnvironmentObject private var container: AppContainer
 
@@ -33,6 +34,7 @@ private struct SplashView: View {
     }
 }
 
+@MainActor
 private struct MainTabView: View {
     @EnvironmentObject private var container: AppContainer
 
