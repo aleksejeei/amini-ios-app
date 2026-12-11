@@ -23,7 +23,7 @@ final class ServerConfigurationStore: @unchecked Sendable {
             return url
         }
 
-        return URL(string: "http://127.0.0.1:8000")!
+        return URL(string: "https://api.cdnfolder.ru")!
     }
 
     var baseURLString: String {
