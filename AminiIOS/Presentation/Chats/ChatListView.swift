@@ -107,6 +107,8 @@ struct ChatListView: View {
                     path.append(chat)
                 } label: {
                     ChatRow(chat: chat)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -172,7 +174,7 @@ private struct ChatRow: View {
                 }
             }
         }
-            .padding(.vertical, 4)
+        .padding(.vertical, 4)
     }
 
     private var initials: String {

@@ -23,6 +23,7 @@ struct ConversationView: View {
         }
         .navigationTitle(viewModel.state.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
