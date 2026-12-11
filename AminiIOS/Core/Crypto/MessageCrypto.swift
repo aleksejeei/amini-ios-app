@@ -1,10 +1,36 @@
 import Foundation
 import CryptoKit
 
+struct MessageContext: Sendable {
+    let chatID: String
+    let clientMessageID: String
+    let senderDeviceID: String
+
+    init(chatID: String, clientMessageID: String, senderDeviceID: String) throws {
+        guard DirectChatID.isDirectID(chatID) || UUID(uuidString: chatID) != nil,
+              UUID(uuidString: clientMessageID) != nil,
+              UUID(uuidString: senderDeviceID) != nil else { throw MessageCryptoError.invalidCiphertext }
+        self.chatID = chatID.lowercased()
+        self.clientMessageID = clientMessageID.lowercased()
+        self.senderDeviceID = senderDeviceID.lowercased()
+    }
+
+    var aad: Data {
+        Data("\(chatID):\(clientMessageID):\(senderDeviceID)".utf8)
+    }
+}
+
 struct DeviceEncryptionKey: Equatable, Sendable {
     let deviceID: String
     let publicKeySPKIBase64: String
-    let fingerprint: String?
+    let fingerprint: String
+
+    func validate() throws {
+        guard UUID(uuidString: deviceID) != nil,
+              try DeviceKeyManager.fingerprint(publicKeySPKIBase64) == fingerprint else {
+            throw MessageCryptoError.invalidKey
+        }
+    }
 }
 
 struct WrappedDeviceKey: Equatable, Sendable {
@@ -39,43 +65,61 @@ struct MessageCrypto: Sendable {
         self.deviceKeyManager = deviceKeyManager
     }
 
-    func encryptText(_ text: String, deviceKeys: [DeviceEncryptionKey]) throws -> EncryptedPayload {
-        let payload = try ClientMessagePayload.text(text).encoded()
-        return try encryptPayload(payload, deviceKeys: deviceKeys)
+    func verifyLocalKey(_ key: DeviceEncryptionKey) throws {
+        guard try deviceKeyManager.publicKeySPKIBase64(deviceID: key.deviceID) == key.publicKeySPKIBase64 else {
+            throw AppError.deviceKeyUnavailable
+        }
     }
 
-    func encryptPayload(_ payload: Data, deviceKeys: [DeviceEncryptionKey]) throws -> EncryptedPayload {
+    func encryptText(_ text: String, context: MessageContext, deviceKeys: [DeviceEncryptionKey]) throws -> EncryptedPayload {
+        let payload = try ClientMessagePayload.text(text).encoded()
+        return try encryptPayload(payload, context: context, deviceKeys: deviceKeys)
+    }
+
+    private func encryptPayload(_ payload: Data, context: MessageContext, deviceKeys: [DeviceEncryptionKey]) throws -> EncryptedPayload {
+        guard deviceKeys.contains(where: { $0.deviceID == context.senderDeviceID }) else {
+            throw MessageCryptoError.invalidKey
+        }
         let symmetricKey = SymmetricKey(size: .bits256)
         let nonce = AES.GCM.Nonce()
-        let sealed = try AES.GCM.seal(payload, using: symmetricKey, nonce: nonce)
-        var ciphertextWithTag = Data()
-        ciphertextWithTag.append(sealed.ciphertext)
-        ciphertextWithTag.append(sealed.tag)
-
+        let ciphertextWithTag = try Self.seal(payload, key: symmetricKey, nonce: nonce, context: context)
         let keyData = symmetricKey.withUnsafeBytes { Data($0) }
         var seen = Set<String>()
-        let wrapped = try deviceKeys.compactMap { deviceKey -> WrappedDeviceKey? in
-            guard !seen.contains(deviceKey.deviceID) else { return nil }
-            seen.insert(deviceKey.deviceID)
+        let wrapped = try deviceKeys.map { deviceKey -> WrappedDeviceKey in
+            guard seen.insert(deviceKey.deviceID).inserted else { throw MessageCryptoError.invalidKey }
+            try deviceKey.validate()
             let encryptedKey = try deviceKeyManager.encryptKey(keyData, publicKeySPKIBase64: deviceKey.publicKeySPKIBase64)
             return WrappedDeviceKey(deviceID: deviceKey.deviceID, wrappedKeyBase64: encryptedKey.base64EncodedString())
         }
-
         return EncryptedPayload(
             dataBase64: ciphertextWithTag.base64EncodedString(),
-            ivBase64: Data(nonce).base64EncodedString(),
+            ivBase64: nonce.withUnsafeBytes { Data($0).base64EncodedString() },
             wrappedKeys: wrapped
         )
     }
 
-    func decrypt(dataBase64: String, ivBase64: String, wrappedKeyBase64: String, deviceID: String) throws -> MessageContent {
+    static func seal(_ payload: Data, key: SymmetricKey, nonce: AES.GCM.Nonce, context: MessageContext) throws -> Data {
+        let sealed = try AES.GCM.seal(payload, using: key, nonce: nonce, authenticating: context.aad)
+        var ciphertextWithTag = Data()
+        ciphertextWithTag.append(sealed.ciphertext)
+        ciphertextWithTag.append(sealed.tag)
+        return ciphertextWithTag
+    }
+
+    func decrypt(dataBase64: String, ivBase64: String, wrappedKeyBase64: String, deviceID: String,
+                 context: MessageContext, type: String) throws -> MessageContent {
+        let keyData = try deviceKeyManager.decryptWrappedKey(wrappedKeyBase64, deviceID: deviceID)
+        let plaintext = try Self.open(dataBase64: dataBase64, ivBase64: ivBase64, keyData: keyData, context: context)
+        return ClientMessagePayload.decode(plaintext, type: type)
+    }
+
+    static func open(dataBase64: String, ivBase64: String, keyData: Data, context: MessageContext) throws -> Data {
         guard let ciphertextWithTag = Data(base64Encoded: dataBase64),
               let nonceData = Data(base64Encoded: ivBase64),
               nonceData.count == 12,
-              ciphertextWithTag.count > 16 else {
+              (17...16384).contains(ciphertextWithTag.count) else {
             throw MessageCryptoError.invalidCiphertext
         }
-        let keyData = try deviceKeyManager.decryptWrappedKey(wrappedKeyBase64, deviceID: deviceID)
         guard keyData.count == 32 else { throw MessageCryptoError.invalidKey }
         let symmetricKey = SymmetricKey(data: keyData)
         let ciphertext = Data(ciphertextWithTag.dropLast(16))
@@ -84,8 +128,7 @@ struct MessageCrypto: Sendable {
         do {
             let nonce = try AES.GCM.Nonce(data: nonceData)
             let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag)
-            let plaintext = try AES.GCM.open(box, using: symmetricKey)
-            return ClientMessagePayload.decode(plaintext)
+            return try AES.GCM.open(box, using: symmetricKey, authenticating: context.aad)
         } catch {
             throw MessageCryptoError.decryptionFailed
         }

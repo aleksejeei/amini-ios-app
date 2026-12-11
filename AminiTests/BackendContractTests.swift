@@ -64,7 +64,7 @@ final class BackendContractTests: XCTestCase {
     func testMessageDTONormalizesUppercaseClientMessageID() throws {
         let uppercaseID = "4CB12FE3-A77B-4522-A588-2CCB49581F06"
         let json = """
-        {"id":"5c2cc9ca-b5cc-47c2-b522-e507cd7a5e11","chat_id":"chat","sender_id":"user","client_msg_id":"\(uppercaseID)","seq":3,"type":"text","data":"cipher","iv":"iv","key":"key","mentions":[],"created_at":1797003087293,"available":true,"status":"sent"}
+        {"id":"5c2cc9ca-b5cc-47c2-b522-e507cd7a5e11","chat_id":"chat","sender_id":"user","sender_device_id":"72b4c961-0e5c-4d61-a364-1b9dc1df9d51","client_msg_id":"\(uppercaseID)","seq":3,"type":"text","data":"cipher","iv":"iv","key":"key","mentions":[],"created_at":1797003087293,"available":true,"status":"sent"}
         """
         let message = try JSONDecoder.amini.decode(MessageDTO.self, from: Data(json.utf8))
         XCTAssertEqual(message.clientMessageID, uppercaseID.lowercased())

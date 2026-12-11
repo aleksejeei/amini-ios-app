@@ -4,6 +4,7 @@ struct MessageDTO: Decodable {
     let id: String
     let chatID: String
     let senderID: String
+    let senderDeviceID: String
     let clientMessageID: String
     let seq: Int64?
     let type: String
@@ -19,6 +20,7 @@ struct MessageDTO: Decodable {
         case id
         case chatID = "chat_id"
         case senderID = "sender_id"
+        case senderDeviceID = "sender_device_id"
         case clientMessageID = "client_msg_id"
         case seq
         case type
@@ -36,9 +38,10 @@ struct MessageDTO: Decodable {
         id = try container.decode(String.self, forKey: .id)
         chatID = try container.decode(String.self, forKey: .chatID)
         senderID = try container.decode(String.self, forKey: .senderID)
+        senderDeviceID = try container.decode(String.self, forKey: .senderDeviceID).lowercased()
         clientMessageID = try container.decode(String.self, forKey: .clientMessageID).lowercased()
         seq = try container.decodeIfPresent(Int64.self, forKey: .seq)
-        type = try container.decodeIfPresent(String.self, forKey: .type) ?? "text"
+        type = try container.decode(String.self, forKey: .type)
         data = try container.decodeIfPresent(String.self, forKey: .data)
         iv = try container.decodeIfPresent(String.self, forKey: .iv)
         key = try container.decodeIfPresent(String.self, forKey: .key)
@@ -66,12 +69,12 @@ struct SyncResponseDTO: Decodable {
     let has_more: Bool
 }
 
-struct WSMessageKeyDTO: Encodable {
+struct WSMessageKeyDTO: Codable {
     let device_id: String
     let key: String
 }
 
-struct WSMessagePayloadDTO: Encodable {
+struct WSMessagePayloadDTO: Codable {
     let client_msg_id: String
     let to: String?
     let chat_id: String?

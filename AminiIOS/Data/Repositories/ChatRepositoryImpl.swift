@@ -105,28 +105,12 @@ final class ChatRepositoryImpl: ChatRepository, @unchecked Sendable {
                 continue
             }
 
-            if result[index].peerUserID == nil,
-               let createdByID = result[index].createdByID,
-               createdByID != currentUserID {
-                result[index].peerUserID = createdByID
+            if result[index].peerUserID == nil {
+                result[index].peerUserID = try? await chatAPI.directPeer(chatID: result[index].id, currentUserID: currentUserID)
             }
 
             if directory == nil {
                 directory = await userDirectory()
-            }
-
-            if result[index].peerUserID == nil,
-               let peer = directory?.first(where: {
-                   $0.id != currentUserID && DirectChatID.make(firstUserID: currentUserID, secondUserID: $0.id) == result[index].id
-               }) {
-                result[index].peerUserID = peer.id
-                result[index].title = peer.username
-            }
-
-            if result[index].peerUserID == nil,
-               let history = try? await chatAPI.history(chatID: result[index].id, recipientID: nil, before: nil, limit: 50),
-               let peerID = history.items.map(\.senderID).first(where: { $0 != currentUserID }) {
-                result[index].peerUserID = peerID
             }
 
             if result[index].title.isEmpty, let peerID = result[index].peerUserID {

@@ -62,7 +62,12 @@ struct CreateGroupResponseDTO: Decodable {
 }
 
 struct GroupDTO: Decodable {
+    private struct Member: Decodable {
+        let user_id: String
+    }
+
     let chatID: String
+    let type: String
     let name: String?
     let memberIDs: [String]
 
@@ -77,19 +82,8 @@ struct GroupDTO: Decodable {
         chatID = id
         name = container.firstString(["name", "title"])
 
-        var identifiers: [String] = []
-        if let members = try? container.decode([JSONValue].self, forKey: AnyCodingKey(stringValue: "members")) {
-            identifiers = members.compactMap { value in
-                guard let object = value.objectValue else { return nil }
-                if let userID = object["user_id"]?.stringValue ?? object["id"]?.stringValue {
-                    return userID
-                }
-                return nil
-            }
-        } else if let ids = try? container.decode([String].self, forKey: AnyCodingKey(stringValue: "member_ids")) {
-            identifiers = ids
-        }
-        memberIDs = identifiers
+        type = try container.decode(String.self, forKey: AnyCodingKey(stringValue: "type"))
+        memberIDs = try container.decode([Member].self, forKey: AnyCodingKey(stringValue: "members")).map(\.user_id)
     }
 }
 

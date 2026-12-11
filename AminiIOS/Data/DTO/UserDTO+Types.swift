@@ -8,7 +8,7 @@ struct UserSearchResponseDTO: Decodable {
 struct DeviceKeyDTO: Decodable {
     let device_id: String
     let pubkey: String
-    let fingerprint: String?
+    let fingerprint: String
 }
 
 struct UserKeysResponseDTO: Decodable {

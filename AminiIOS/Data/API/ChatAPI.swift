@@ -19,6 +19,19 @@ final class ChatAPI: @unchecked Sendable {
         try await http.get("/groups/\(chatID)")
     }
 
+    func directPeer(chatID: String, currentUserID: String) async throws -> String {
+        guard DirectChatID.isDirectID(chatID) else { throw AppError.invalidResponse }
+        let chat: GroupDTO = try await http.get("/chats/\(chatID)")
+        guard chat.type == "direct", chat.chatID == chatID, chat.memberIDs.count == 2,
+              chat.memberIDs.contains(currentUserID),
+              let peer = chat.memberIDs.first(where: { $0 != currentUserID }),
+              UUID(uuidString: peer) != nil,
+              DirectChatID.make(firstUserID: currentUserID, secondUserID: peer) == chatID else {
+            throw AppError.invalidResponse
+        }
+        return peer.lowercased()
+    }
+
     func setNotificationsMuted(chatID: String, muted: Bool) async throws {
         try await http.patchVoid("/chats/\(chatID)/notifications", body: MuteNotificationsRequestDTO(muted: muted))
     }

@@ -1,14 +1,54 @@
 import Foundation
 
 final class CachedProfileStore: @unchecked Sendable {
+    struct Binding: Codable {
+        let userID: String?
+        let deviceID: String
+    }
+
     private let keychain: KeychainStore
+    private let serverStore: ServerConfigurationStore
+    var server: String { serverStore.baseURLString }
     private let userKey = "cached-user"
     private let deviceKey = "device-id"
     private let lastUsernameKey = "last-username"
-    private let keyRegisteredPrefix = "device-key-registered."
 
-    init(keychain: KeychainStore) {
+    init(keychain: KeychainStore, serverStore: ServerConfigurationStore) {
         self.keychain = keychain
+        self.serverStore = serverStore
+        // Migrate the previous installation before the login screen can switch servers.
+        if let name = loadLastUsername(), let id = loadDeviceID() {
+            do {
+                if try binding(username: name) == nil {
+                    try saveBinding(username: name, userID: loadUser()?.id, deviceID: id)
+                }
+                clearLastUsername()
+            } catch {
+                AppLogger.persistenceError("Device binding migration failed")
+            }
+        }
+    }
+
+    private func bindingKey(_ username: String) -> String {
+        let name = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return "binding.\(server)|\(name)"
+    }
+
+    func binding(username: String) throws -> Binding? {
+        guard let data = try keychain.readData(forKey: bindingKey(username)) else { return nil }
+        return try JSONDecoder.amini.decode(Binding.self, from: data)
+    }
+
+    func saveBinding(username: String, userID: String?, deviceID: String) throws {
+        let value = Binding(userID: userID, deviceID: deviceID)
+        let data = try JSONEncoder.amini.encode(value)
+        let key = bindingKey(username)
+        keychain.setData(data, forKey: key)
+        guard try keychain.readData(forKey: key) == data else { throw AppError.deviceKeyUnavailable }
+    }
+
+    func trust(fingerprint: String, userID: String, deviceID: String) throws {
+        try keychain.pin(Data(fingerprint.utf8), forKey: "trusted.\(server)|\(userID)|\(deviceID)")
     }
 
     func saveUser(_ user: User) {
@@ -26,10 +66,6 @@ final class CachedProfileStore: @unchecked Sendable {
         return try? JSONDecoder.amini.decode(User.self, from: data)
     }
 
-    func saveLastUsername(_ username: String) {
-        keychain.setString(username, forKey: lastUsernameKey)
-    }
-
     func loadLastUsername() -> String? {
         keychain.string(forKey: lastUsernameKey)
     }
@@ -42,25 +78,13 @@ final class CachedProfileStore: @unchecked Sendable {
         keychain.string(forKey: deviceKey)
     }
 
-    func setDeviceKeyRegistered(_ registered: Bool, deviceID: String) {
-        if registered {
-            keychain.setString("1", forKey: keyRegisteredPrefix + deviceID)
-        } else {
-            keychain.removeValue(forKey: keyRegisteredPrefix + deviceID)
-        }
-    }
-
-    func isDeviceKeyRegistered(deviceID: String) -> Bool {
-        keychain.string(forKey: keyRegisteredPrefix + deviceID) == "1"
-    }
-
     func clearSessionMetadata() {
         keychain.removeValue(forKey: userKey)
     }
 
-    func clearDeviceMetadata(deviceID: String) {
+    func clearDeviceMetadata(username: String) {
         keychain.removeValue(forKey: deviceKey)
-        keychain.removeValue(forKey: keyRegisteredPrefix + deviceID)
+        keychain.removeValue(forKey: bindingKey(username))
     }
 
     func clearLastUsername() {

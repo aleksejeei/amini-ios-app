@@ -67,6 +67,11 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: AminiTests
+        excludes:
+          - "*.md"
+    resources:
+      - path: AminiTests/e2ee-vectors.json
+        type: file
     dependencies:
       - target: Amini
     settings:

@@ -160,8 +160,8 @@ final class ConversationViewModel: ObservableObject {
     }
 
     private func sendMessage() {
-        let text = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !state.isSending else { return }
+        let text = state.inputText
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !state.isSending else { return }
         state.isSending = true
         state.inputText = ""
         state.errorMessage = nil
@@ -172,7 +172,7 @@ final class ConversationViewModel: ObservableObject {
                 let message = try await self.messageRepository.sendText(
                     text,
                     chatID: self.chat?.id,
-                    recipientID: self.effectivePeerID
+                    recipientID: self.chat == nil ? self.effectivePeerID : nil
                 )
                 self.resolvedChatID = message.chatID
                 self.state.messages = await self.messageRepository.cachedMessages(chatID: message.chatID)

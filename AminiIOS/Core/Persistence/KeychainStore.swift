@@ -18,6 +18,10 @@ final class KeychainStore: @unchecked Sendable {
     }
 
     func data(forKey key: String) -> Data? {
+        try? readData(forKey: key)
+    }
+
+    func readData(forKey key: String) throws -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -27,8 +31,29 @@ final class KeychainStore: @unchecked Sendable {
         ]
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess else { return nil }
-        return item as? Data
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = item as? Data else {
+            throw DeviceKeyError.operationFailed("Keychain error \(status)")
+        }
+        return data
+    }
+
+    func pin(_ value: Data, forKey key: String) throws {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key,
+            kSecValueData as String: value,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        let status = SecItemAdd(query as CFDictionary, nil)
+        if status == errSecSuccess { return }
+        guard status == errSecDuplicateItem else {
+            throw DeviceKeyError.operationFailed("Keychain error \(status)")
+        }
+        guard try readData(forKey: key) == value else {
+            throw DeviceKeyError.operationFailed("Ключ устройства изменился. Проверьте отпечаток перед отправкой.")
+        }
     }
 
     func setData(_ data: Data, forKey key: String) {

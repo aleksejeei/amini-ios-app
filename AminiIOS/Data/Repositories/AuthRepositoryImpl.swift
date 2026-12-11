@@ -52,25 +52,24 @@ final class AuthRepositoryImpl: AuthRepository, @unchecked Sendable {
     }
 
     func login(username: String, password: String) async throws -> User {
-        let cachedUsername = profileStore.loadUser()?.username ?? profileStore.loadLastUsername()
-        let storedDeviceID = profileStore.loadDeviceID()
-        let canReuseDevice = storedDeviceID != nil && (cachedUsername == nil || cachedUsername?.lowercased() == username.lowercased())
+        let binding = try profileStore.binding(username: username)
         let initialDevice: DeviceLoginDTO
-        if canReuseDevice, let storedDeviceID {
-            initialDevice = .existing(deviceID: storedDeviceID)
+        if let binding {
+            _ = try deviceKeyManager.publicKeySPKIBase64(deviceID: binding.deviceID)
+            initialDevice = .existing(deviceID: binding.deviceID)
         } else {
             initialDevice = .newDevice(name: deviceName())
         }
 
-        let response: LoginResponseDTO
-        do {
-            response = try await authAPI.login(username: username, password: password, device: initialDevice)
-        } catch let error as APIError {
-            guard canReuseDevice, error.code == "INVALID_CREDENTIALS" else { throw error }
-            response = try await authAPI.login(username: username, password: password, device: .newDevice(name: deviceName()))
-        }
-
+        let response = try await authAPI.login(username: username, password: password, device: initialDevice)
         let user = UserMapper.domain(response.user)
+        guard user.username.lowercased() == username.lowercased(),
+              UUID(uuidString: response.device_id) != nil, UUID(uuidString: user.id) != nil,
+              binding?.deviceID ?? response.device_id == response.device_id,
+              binding?.userID ?? user.id == user.id else { throw AppError.invalidResponse }
+        if binding == nil {
+            try deviceKeyManager.ensureKeyPair(deviceID: response.device_id)
+        }
         let expiresAt = Date().addingTimeInterval(TimeInterval(response.expires_in))
         await sessionStore.setSession(AuthSession(
             user: user,
@@ -78,11 +77,16 @@ final class AuthRepositoryImpl: AuthRepository, @unchecked Sendable {
             accessToken: response.access_token,
             expiresAt: expiresAt
         ))
-        profileStore.saveUser(user)
-        profileStore.saveLastUsername(user.username)
+        do {
+            try await ensureDeviceKeyRegistered()
+            try profileStore.saveBinding(username: user.username, userID: user.id, deviceID: response.device_id)
+        } catch {
+            await sessionStore.clear()
+            profileStore.clearSessionMetadata()
+            throw error
+        }
         profileStore.saveDeviceID(response.device_id)
-        try? deviceKeyManager.ensureKeyPair(deviceID: response.device_id)
-        try? await ensureDeviceKeyRegistered()
+        profileStore.saveUser(user)
         return user
     }
 
@@ -91,7 +95,9 @@ final class AuthRepositoryImpl: AuthRepository, @unchecked Sendable {
             return nil
         }
         do {
-            return try await refreshSession(cachedUser: cachedUser)
+            let user = try await refreshSession(cachedUser: cachedUser)
+            try await ensureDeviceKeyRegistered()
+            return user
         } catch let error as APIError {
             if isAuthFailure(error) {
                 await sessionStore.clear()
@@ -126,7 +132,6 @@ final class AuthRepositoryImpl: AuthRepository, @unchecked Sendable {
         guard applyResult != .changed else {
             throw AppError.missingSession
         }
-        try? await ensureDeviceKeyRegistered()
         return user
     }
 
@@ -143,35 +148,38 @@ final class AuthRepositoryImpl: AuthRepository, @unchecked Sendable {
     }
 
     func deleteAccount() async throws {
+        let username = (await sessionStore.user())?.username ?? profileStore.loadUser()?.username
         let deviceID = (await sessionStore.deviceID()) ?? profileStore.loadDeviceID()
         try await authAPI.deleteAccount()
         await sessionStore.clear()
         profileStore.clearSessionMetadata()
         profileStore.clearLastUsername()
+        if let username { profileStore.clearDeviceMetadata(username: username) }
         if let deviceID {
-            profileStore.clearDeviceMetadata(deviceID: deviceID)
             deviceKeyManager.deletePrivateKey(deviceID: deviceID)
         }
     }
 
     func ensureDeviceKeyRegistered() async throws {
-        try await ensureDeviceKeyRegistered(force: false)
-    }
-
-    func ensureDeviceKeyRegistered(force: Bool) async throws {
-        guard let deviceID = (await sessionStore.deviceID()) ?? profileStore.loadDeviceID() else {
-            throw AppError.missingSession
-        }
-        try deviceKeyManager.ensureKeyPair(deviceID: deviceID)
-        if !force, profileStore.isDeviceKeyRegistered(deviceID: deviceID) {
-            return
-        }
+        guard let session = await sessionStore.currentSession() else { throw AppError.missingSession }
+        let deviceID = session.deviceID
         let publicKey = try deviceKeyManager.publicKeySPKIBase64(deviceID: deviceID)
-        let response = try await userAPI.registerDeviceKey(pubkey: publicKey)
-        guard response.device_id == deviceID else {
+        let fingerprint = try DeviceKeyManager.fingerprint(publicKey)
+        let keys = try await userAPI.keys(userID: session.user.id)
+        guard keys.user_id == session.user.id, await sessionStore.deviceID() == deviceID else {
             throw AppError.invalidResponse
         }
-        profileStore.setDeviceKeyRegistered(true, deviceID: deviceID)
+        try profileStore.trust(fingerprint: fingerprint, userID: session.user.id, deviceID: deviceID)
+        if let published = keys.devices.first(where: { $0.device_id == deviceID }) {
+            guard published.pubkey == publicKey, published.fingerprint == fingerprint else {
+                throw DeviceKeyError.operationFailed("Опубликованный ключ устройства не совпадает с локальным.")
+            }
+        } else {
+            let response = try await userAPI.registerDeviceKey(pubkey: publicKey)
+            guard response.device_id == deviceID, response.fingerprint == fingerprint else {
+                throw AppError.deviceKeyUnavailable
+            }
+        }
     }
 
     private func isAuthFailure(_ error: APIError) -> Bool {

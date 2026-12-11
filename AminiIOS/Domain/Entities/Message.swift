@@ -34,6 +34,7 @@ struct Message: Identifiable, Codable, Hashable, Sendable {
     var displayText: String {
         if let text, !text.isEmpty { return text }
         if !available { return "Сообщение недоступно на этом устройстве" }
+        if let errorMessage { return errorMessage }
         if type == .file { return "Файлы пока не поддерживаются в iOS-приложении" }
         return "Не удалось расшифровать сообщение"
     }

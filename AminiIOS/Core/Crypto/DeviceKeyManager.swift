@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import Security
 
 enum DeviceKeyError: LocalizedError, Sendable {
@@ -19,6 +20,13 @@ enum DeviceKeyError: LocalizedError, Sendable {
 
 final class DeviceKeyManager: @unchecked Sendable {
     private let keyPrefix = "amini.device-key."
+
+    static func fingerprint(_ publicKeySPKIBase64: String) throws -> String {
+        guard let der = Data(base64Encoded: publicKeySPKIBase64),
+              der.base64EncodedString() == publicKeySPKIBase64 else { throw MessageCryptoError.invalidKey }
+        try RSASPkiCodec.validatePublicKey(der)
+        return SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
+    }
 
     func ensureKeyPair(deviceID: String) throws {
         if try privateKey(deviceID: deviceID) != nil { return }
@@ -44,7 +52,8 @@ final class DeviceKeyManager: @unchecked Sendable {
         guard let privateKey = try privateKey(deviceID: deviceID) else {
             throw DeviceKeyError.keyNotFound
         }
-        guard let ciphertext = Data(base64Encoded: wrappedKeyBase64) else {
+        guard let ciphertext = Data(base64Encoded: wrappedKeyBase64),
+              ciphertext.count == SecKeyGetBlockSize(privateKey) else {
             throw DeviceKeyError.operationFailed("Некорректный wrapped key")
         }
         guard SecKeyIsAlgorithmSupported(privateKey, .decrypt, .rsaEncryptionOAEPSHA256) else {

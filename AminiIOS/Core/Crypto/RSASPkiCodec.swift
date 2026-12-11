@@ -51,6 +51,20 @@ enum RSASPkiCodec {
         return second.value.dropFirst()
     }
 
+    static func validatePublicKey(_ spki: Data) throws {
+        let pkcs1 = Data(try unwrapPKCS1PublicKey(spki))
+        var offset = 0
+        let sequence = try readTLV(pkcs1, offset: &offset)
+        var inner = 0
+        let modulus = try readTLV(sequence.value, offset: &inner)
+        let exponent = try readTLV(sequence.value, offset: &inner)
+        guard sequence.tag == 0x30, offset == pkcs1.count, inner == sequence.value.count,
+              modulus.tag == 0x02, [257, 385].contains(modulus.value.count),
+              modulus.value[0] == 0, modulus.value[1] >= 0x80,
+              exponent.tag == 0x02, exponent.value == Data([1, 0, 1]),
+              wrapPKCS1PublicKey(pkcs1) == spki else { throw RSASPkiCodecError.unsupportedKeyFormat }
+    }
+
     private static func tlv(tag: UInt8, value: Data) -> Data {
         var result = Data([tag])
         result.append(encodedLength(value.count))

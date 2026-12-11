@@ -88,25 +88,46 @@ actor LocalMessageStore {
         return result.sorted { $0.createdAt < $1.createdAt }
     }
 
+    private func envelopeURL(_ clientMessageID: String) throws -> URL {
+        guard let id = UUID(uuidString: clientMessageID) else { throw AppError.invalidResponse }
+        return rootDirectory.appendingPathComponent("\(id.uuidString).envelope")
+    }
+
+    func savedEnvelope(clientMessageID: String) throws -> Data? {
+        let url = try envelopeURL(clientMessageID)
+        do {
+            return try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    func saveEnvelope(_ data: Data, clientMessageID: String) throws {
+        try data.write(to: envelopeURL(clientMessageID), options: [.atomic, .completeFileProtection])
+    }
+
+    func removeEnvelope(clientMessageID: String) throws {
+        try fileManager.removeItem(at: envelopeURL(clientMessageID))
+    }
+
     func clear() {
-        for file in messageFiles() {
+        let files = (try? fileManager.contentsOfDirectory(at: rootDirectory, includingPropertiesForKeys: nil)) ?? []
+        for file in files where ["json", "envelope"].contains(file.pathExtension) {
             try? fileManager.removeItem(at: file)
         }
     }
 
     private func merge(existing: Message, incoming: Message) -> Message {
         var merged = incoming
-        if merged.text == nil {
+        if merged.text == nil, merged.available, merged.errorMessage == nil {
             merged.text = existing.text
         }
-        if rank(existing.status) > rank(incoming.status) {
+        if rank(existing.status) > rank(incoming.status),
+           !(existing.status == .sending && incoming.status == .failed) {
             merged.status = existing.status
         }
         if merged.recipientID == nil {
             merged.recipientID = existing.recipientID
-        }
-        if merged.errorMessage == nil {
-            merged.errorMessage = existing.errorMessage
         }
         return merged
     }

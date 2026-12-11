@@ -1,7 +1,13 @@
 import Foundation
 
 actor MessageRepositoryImpl: MessageRepository {
-    typealias DeviceKeyRegistrar = @Sendable (Bool) async throws -> Void
+    typealias DeviceKeyRegistrar = @Sendable () async throws -> Void
+
+    private struct PendingEnvelope: Codable {
+        let server: String
+        let senderDeviceID: String
+        let payload: WSMessagePayloadDTO
+    }
 
     nonisolated let bus = AsyncEventBus<MessageRepositoryEvent>()
 
@@ -19,6 +25,7 @@ actor MessageRepositoryImpl: MessageRepository {
     private var listenerTask: Task<Void, Never>?
     private var correlationToClientMessageID: [String: String] = [:]
     private var retriedClientMessageIDs = Set<String>()
+    private var sending = Set<String>()
     private var isSynchronizing = false
     private var realtimeConnected = false
 
@@ -67,6 +74,8 @@ actor MessageRepositoryImpl: MessageRepository {
 
     func stop() {
         realtimeConnected = false
+        correlationToClientMessageID.removeAll()
+        retriedClientMessageIDs.removeAll()
         listenerTask?.cancel()
         listenerTask = nil
     }
@@ -118,12 +127,12 @@ actor MessageRepositoryImpl: MessageRepository {
             clientMessageID: clientMessageID,
             seq: nil,
             type: .text,
-            text: trimmed,
+            text: text,
             createdAt: Date(),
             available: true,
             status: .sending,
             isOutgoing: true,
-            recipientID: recipientID,
+            recipientID: recipientID?.lowercased(),
             errorMessage: nil
         )
         await messageStore.upsert(local)
@@ -216,9 +225,15 @@ actor MessageRepositoryImpl: MessageRepository {
         guard let currentUserID = (await sessionStore.user())?.id ?? profileStore.loadUser()?.id,
               let deviceID = await sessionStore.deviceID() ?? profileStore.loadDeviceID() else { return }
         var message = MessageMapper.metadata(dto, currentUserID: currentUserID)
-        if dto.available, let data = dto.data, let iv = dto.iv, let key = dto.key {
+        if dto.available {
             do {
-                let content = try crypto.decrypt(dataBase64: data, ivBase64: iv, wrappedKeyBase64: key, deviceID: deviceID)
+                guard let data = dto.data, let iv = dto.iv, let key = dto.key else {
+                    throw MessageCryptoError.invalidCiphertext
+                }
+                let context = try MessageContext(chatID: dto.chatID, clientMessageID: dto.clientMessageID,
+                                                 senderDeviceID: dto.senderDeviceID)
+                let content = try crypto.decrypt(dataBase64: data, ivBase64: iv, wrappedKeyBase64: key,
+                                                 deviceID: deviceID, context: context, type: dto.type)
                 switch content {
                 case .text(let text):
                     message.text = text
@@ -226,16 +241,19 @@ actor MessageRepositoryImpl: MessageRepository {
                     message.errorMessage = "Неподдерживаемый формат сообщения"
                 }
             } catch {
-                message.errorMessage = error.localizedDescription
+                message.errorMessage = MessageCryptoError.decryptionFailed.localizedDescription
                 if !message.isOutgoing {
                     message.status = .unavailable
                 }
             }
-        } else if !dto.available {
+        } else {
             message.status = .unavailable
         }
 
         await messageStore.upsert(message)
+        if message.isOutgoing, dto.senderDeviceID == deviceID {
+            try? await messageStore.removeEnvelope(clientMessageID: dto.clientMessageID)
+        }
         await updateChatPreview(message)
         bus.yield(.messageUpserted(message))
 
@@ -265,6 +283,7 @@ actor MessageRepositoryImpl: MessageRepository {
         message.status = MessageMapper.status(payload.status, isOutgoing: message.isOutgoing)
         message.errorMessage = nil
         await messageStore.upsert(message)
+        try? await messageStore.removeEnvelope(clientMessageID: clientMessageID)
         bus.yield(.messageUpserted(message))
         bus.yield(.chatInvalidated)
     }
@@ -285,23 +304,27 @@ actor MessageRepositoryImpl: MessageRepository {
             ?? ""
         let serverMessage = envelope.payload["message"]?.stringValue
             ?? envelope.payload["error"]?["message"]?.stringValue
-        let messageText: String
+        var messageText: String
         switch code {
-        case "KEY_MISMATCH", "CONFLICT":
+        case "KEY_MISMATCH":
             messageText = "Состав ключей чата изменился. Попробуйте отправить ещё раз."
-        case "MESSAGE_TOO_LONG":
-            messageText = "Сообщение слишком длинное."
         case "MESSAGE_REJECTED":
             messageText = "Сервер отклонил сообщение."
         default:
             messageText = serverMessage ?? "Не удалось отправить сообщение"
         }
 
-        if (code == "KEY_MISMATCH" || code == "CONFLICT"), !retriedClientMessageIDs.contains(clientMessageID) {
+        if code == "KEY_MISMATCH", !retriedClientMessageIDs.contains(clientMessageID) {
             retriedClientMessageIDs.insert(clientMessageID)
             if let pending = await pendingMessage(clientMessageID: clientMessageID) {
-                try? await sendEncrypted(pending)
-                return
+                do {
+                    try await messageStore.removeEnvelope(clientMessageID: clientMessageID)
+                    try await sendEncrypted(pending)
+                    return
+                } catch {
+                    if isRetryableSendError(error) { return }
+                    messageText = error.localizedDescription
+                }
             }
         }
 
@@ -314,50 +337,78 @@ actor MessageRepositoryImpl: MessageRepository {
     }
 
     private func sendEncrypted(_ message: Message) async throws {
-        guard let currentUser = await sessionStore.user() ?? profileStore.loadUser(),
-              let currentDeviceID = await sessionStore.deviceID() ?? profileStore.loadDeviceID() else {
+        guard sending.insert(message.clientMessageID).inserted else { return }
+        defer { sending.remove(message.clientMessageID) }
+        guard let session = await sessionStore.currentSession(), session.user.id == message.senderID else {
             throw AppError.missingSession
         }
-        try await deviceKeyRegistrar(false)
+        let context = try MessageContext(chatID: message.chatID, clientMessageID: message.clientMessageID,
+                                         senderDeviceID: session.deviceID)
+        let saved = try await messageStore.savedEnvelope(clientMessageID: message.clientMessageID)
+        let payload: WSMessagePayloadDTO
+        if let saved {
+            // A lost confirmation is not permission to generate a different ciphertext.
+            let pending = try JSONDecoder.amini.decode(PendingEnvelope.self, from: saved)
+            guard pending.server == profileStore.server, pending.senderDeviceID == session.deviceID,
+                  pending.payload.client_msg_id == context.clientMessageID else { throw AppError.invalidResponse }
+            retriedClientMessageIDs.insert(message.clientMessageID)
+            if try await reconcile(pending.payload, context: context, userID: session.user.id) { return }
+            payload = pending.payload
+        } else {
+            payload = try await makePayload(message, context: context)
+            let pending = PendingEnvelope(server: profileStore.server, senderDeviceID: session.deviceID, payload: payload)
+            let data = try JSONEncoder.amini.encode(pending)
+            try await messageStore.saveEnvelope(data, clientMessageID: message.clientMessageID)
+        }
+        guard await sessionStore.deviceID() == session.deviceID else { throw AppError.missingSession }
+        try await transmit(payload)
+    }
 
-        var effectiveRecipientID = message.recipientID
-        if effectiveRecipientID == nil, DirectChatID.isDirectID(message.chatID) {
-            effectiveRecipientID = await resolveDirectRecipientID(chatID: message.chatID, currentUserID: currentUser.id)
-            if let effectiveRecipientID {
-                var enriched = message
-                enriched.recipientID = effectiveRecipientID
-                await messageStore.upsert(enriched)
+    private func reconcile(_ payload: WSMessagePayloadDTO, context: MessageContext, userID: String) async throws -> Bool {
+        do {
+            let page = try await chatAPI.history(chatID: payload.chat_id, recipientID: payload.to, before: nil, limit: 200)
+            if let stored = page.items.first(where: {
+                $0.senderDeviceID == context.senderDeviceID && $0.clientMessageID == context.clientMessageID
+            }) {
+                guard stored.chatID == context.chatID, stored.senderID == userID else { throw AppError.invalidResponse }
+                await processMessageDTO(stored)
+                return true
             }
+        } catch let error as APIError where error.statusCode == 404 && payload.to != nil {
+            // A new direct chat may not have reached the server yet.
         }
+        let keys = try await encryptionKeys(context: context, recipientID: payload.to, currentUserID: userID)
+        guard Set(keys.map(\.deviceID)) == Set(payload.keys.map(\.device_id)) else {
+            throw AppError.operationFailed("Состав устройств изменился. Проверьте историю перед новой отправкой.")
+        }
+        return false
+    }
 
+    private func makePayload(_ message: Message, context: MessageContext) async throws -> WSMessagePayloadDTO {
         guard let text = message.text else { throw AppError.unsupportedPayload }
-        var keys = try await encryptionKeys(chatID: message.chatID, recipientID: effectiveRecipientID, currentUserID: currentUser.id)
-        if !keys.contains(where: { $0.deviceID == currentDeviceID }) {
-            try await deviceKeyRegistrar(true)
-            keys = try await encryptionKeys(chatID: message.chatID, recipientID: effectiveRecipientID, currentUserID: currentUser.id)
-        }
-        guard keys.contains(where: { $0.deviceID == currentDeviceID }) else {
-            throw AppError.deviceKeyUnavailable
-        }
-        let encrypted = try crypto.encryptText(text, deviceKeys: keys)
-        let payload = WSMessagePayloadDTO(
-            client_msg_id: message.clientMessageID,
-            to: effectiveRecipientID,
-            chat_id: effectiveRecipientID == nil ? message.chatID : nil,
+        let keys = try await encryptionKeys(context: context, recipientID: message.recipientID, currentUserID: message.senderID)
+        let encrypted = try crypto.encryptText(text, context: context, deviceKeys: keys)
+        return WSMessagePayloadDTO(
+            client_msg_id: context.clientMessageID,
+            to: message.recipientID,
+            chat_id: message.recipientID == nil ? context.chatID : nil,
             type: "text",
             data: encrypted.dataBase64,
             iv: encrypted.ivBase64,
             keys: encrypted.wrappedKeys.map { WSMessageKeyDTO(device_id: $0.deviceID, key: $0.wrappedKeyBase64) },
             mentions: []
         )
+    }
+
+    private func transmit(_ payload: WSMessagePayloadDTO) async throws {
         let correlationID = UUID().uuidString.lowercased()
         let obsoleteCorrelationIDs = correlationToClientMessageID.compactMap { entry -> String? in
-            entry.value == message.clientMessageID ? entry.key : nil
+            entry.value == payload.client_msg_id ? entry.key : nil
         }
         for existingCorrelationID in obsoleteCorrelationIDs {
             correlationToClientMessageID.removeValue(forKey: existingCorrelationID)
         }
-        correlationToClientMessageID[correlationID] = message.clientMessageID
+        correlationToClientMessageID[correlationID] = payload.client_msg_id
         do {
             try await realtimeService.send(type: "message", payload: payload, id: correlationID)
         } catch {
@@ -366,34 +417,55 @@ actor MessageRepositoryImpl: MessageRepository {
         }
     }
 
-    private func encryptionKeys(chatID: String, recipientID: String?, currentUserID: String) async throws -> [DeviceEncryptionKey] {
-        var userIDs: [String] = []
+    private func encryptionKeys(context: MessageContext, recipientID: String?, currentUserID: String) async throws -> [DeviceEncryptionKey] {
+        let chatID = context.chatID
+        let userIDs: [String]
         if let recipientID {
+            guard UUID(uuidString: recipientID) != nil, recipientID != currentUserID,
+                  DirectChatID.make(firstUserID: currentUserID, secondUserID: recipientID) == chatID else {
+                throw AppError.invalidResponse
+            }
             userIDs = [currentUserID, recipientID]
         } else if DirectChatID.isDirectID(chatID) {
-            guard let resolvedRecipientID = await resolveDirectRecipientID(chatID: chatID, currentUserID: currentUserID) else {
-                throw AppError.operationFailed("Не удалось определить собеседника. Обновите список чатов и попробуйте ещё раз.")
-            }
+            let resolvedRecipientID = try await chatAPI.directPeer(chatID: chatID, currentUserID: currentUserID)
             userIDs = [currentUserID, resolvedRecipientID]
         } else {
             let group = try await chatAPI.group(chatID: chatID)
-            userIDs = ChatMapper.domain(group).memberIDs
-            if !userIDs.contains(currentUserID) {
-                userIDs.append(currentUserID)
-            }
+            guard group.chatID == chatID, group.type == "group", group.memberIDs.contains(currentUserID),
+                  group.memberIDs.allSatisfy({ UUID(uuidString: $0) != nil }) else { throw AppError.invalidResponse }
+            userIDs = group.memberIDs
         }
-        userIDs = Array(Set(userIDs))
-        guard !userIDs.isEmpty else { throw AppError.invalidResponse }
 
         var keys: [DeviceEncryptionKey] = []
-        for userID in userIDs.sorted() {
-            let response = try await userAPI.keys(userID: userID)
-            keys.append(contentsOf: response.devices.map(UserMapper.encryptionKey))
+        var seen = Set<String>()
+        for userID in Set(userIDs).sorted() {
+            var response = try await userAPI.keys(userID: userID)
+            guard response.user_id == userID else { throw AppError.invalidResponse }
+            if userID == currentUserID, !response.devices.contains(where: { $0.device_id == context.senderDeviceID }) {
+                try await deviceKeyRegistrar()
+                response = try await userAPI.keys(userID: userID)
+                guard response.user_id == userID else { throw AppError.invalidResponse }
+            }
+            guard !response.devices.isEmpty else {
+                throw AppError.operationFailed("У участника чата нет устройств с ключом шифрования.")
+            }
+            for key in response.devices.map(UserMapper.encryptionKey) {
+                guard seen.insert(key.deviceID).inserted else { throw MessageCryptoError.invalidKey }
+                try key.validate()
+                if key.deviceID == context.senderDeviceID {
+                    guard userID == currentUserID else { throw MessageCryptoError.invalidKey }
+                    try crypto.verifyLocalKey(key)
+                }
+                try profileStore.trust(fingerprint: key.fingerprint, userID: userID, deviceID: key.deviceID)
+                keys.append(key)
+            }
         }
+        guard seen.contains(context.senderDeviceID) else { throw AppError.deviceKeyUnavailable }
         return keys
     }
 
     private func isRetryableSendError(_ error: Error) -> Bool {
+        if error is URLError { return true }
         guard let appError = error as? AppError else { return false }
         return appError == .offline || appError == .networkUnavailable || appError == .missingSession || appError == .missingAccessToken
     }
@@ -420,43 +492,6 @@ actor MessageRepositoryImpl: MessageRepository {
         )
         chats.append(chat)
         await chatStore.save(chats)
-    }
-
-    private func resolveDirectRecipientID(chatID: String, currentUserID: String) async -> String? {
-        if let chat = await chatStore.load().first(where: { $0.id == chatID }) {
-            if let peerUserID = chat.peerUserID, peerUserID != currentUserID {
-                return peerUserID
-            }
-            if let createdByID = chat.createdByID, createdByID != currentUserID {
-                return createdByID
-            }
-        }
-
-        let messages = await messageStore.messages(chatID: chatID)
-        if let storedRecipientID = messages.compactMap(\.recipientID).first(where: { $0 != currentUserID }) {
-            return storedRecipientID
-        }
-        if let incoming = messages.first(where: { !$0.isOutgoing && $0.senderID != currentUserID }) {
-            return incoming.senderID
-        }
-
-        var cursor: String?
-        var pages = 0
-        repeat {
-            do {
-                let response = try await userAPI.searchUsers(query: "", limit: 50, cursor: cursor)
-                if let peer = response.items.first(where: {
-                    $0.id != currentUserID && DirectChatID.make(firstUserID: currentUserID, secondUserID: $0.id) == chatID
-                }) {
-                    return peer.id
-                }
-                cursor = response.next_cursor?.isEmpty == false ? response.next_cursor : nil
-                pages += 1
-            } catch {
-                return nil
-            }
-        } while cursor != nil && pages < 5
-        return nil
     }
 
     private func pendingMessage(clientMessageID: String) async -> Message? {
@@ -518,13 +553,17 @@ actor MessageRepositoryImpl: MessageRepository {
 
     private func flushOutbox() async {
         let pending = await messageStore.pendingOutgoingMessages()
-        for message in pending {
+        for var message in pending where message.status == .sending {
             do {
                 try await sendEncrypted(message)
             } catch {
                 if isRetryableSendError(error) {
                     return
                 }
+                message.status = .failed
+                message.errorMessage = error.localizedDescription
+                await messageStore.upsert(message)
+                bus.yield(.messageUpserted(message))
             }
         }
     }

@@ -123,8 +123,9 @@ struct SettingsView: View {
                                     .foregroundStyle(.green)
                             }
                         }
-                        if let fingerprint = device.fingerprint {
-                            Text(String(fingerprint.prefix(16)) + "…")
+                        if let fingerprint = device.fingerprint, !fingerprint.isEmpty {
+                            Text(fingerprint)
+                                .textSelection(.enabled)
                                 .font(.caption.monospaced())
                                 .foregroundStyle(.secondary)
                         }

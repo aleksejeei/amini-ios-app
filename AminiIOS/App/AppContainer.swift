@@ -30,7 +30,7 @@ final class AppContainer: ObservableObject {
         let serverStore = ServerConfigurationStore()
         let sessionStore = SessionStore()
         let keychain = KeychainStore()
-        let profileStore = CachedProfileStore(keychain: keychain)
+        let profileStore = CachedProfileStore(keychain: keychain, serverStore: serverStore)
         let deviceKeyManager = DeviceKeyManager()
         let deviceName = "\(UIDevice.current.model), iOS \(UIDevice.current.systemVersion)"
         let httpClient = HTTPClient(baseURLProvider: { serverStore.baseURL }, tokenStore: sessionStore)
@@ -82,8 +82,8 @@ final class AppContainer: ObservableObject {
             messageStore: localMessageStore,
             chatStore: localChatStore,
             syncStateStore: syncStateStore,
-            deviceKeyRegistrar: { force in
-                try await authRepository.ensureDeviceKeyRegistered(force: force)
+            deviceKeyRegistrar: {
+                try await authRepository.ensureDeviceKeyRegistered()
             }
         )
 
