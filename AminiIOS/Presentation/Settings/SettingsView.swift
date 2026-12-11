@@ -146,7 +146,7 @@ struct SettingsView: View {
         }
     }
 
-    private var sessionSection: some View {
+    @ViewBuilder private var sessionSection: some View {
         Section {
             if let error = viewModel.state.errorMessage {
                 Text(error)

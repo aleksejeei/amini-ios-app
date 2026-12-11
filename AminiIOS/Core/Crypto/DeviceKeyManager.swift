@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-enum DeviceKeyError: LocalizedError {
+enum DeviceKeyError: LocalizedError, Sendable {
     case keyGenerationFailed(String)
     case keyNotFound
     case keyImportFailed(String)

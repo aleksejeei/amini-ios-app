@@ -1,6 +1,6 @@
 import Foundation
 
-enum SessionRefreshApplyResult {
+enum SessionRefreshApplyResult: Equatable, Sendable {
     case applied
     case alreadyApplied
     case changed

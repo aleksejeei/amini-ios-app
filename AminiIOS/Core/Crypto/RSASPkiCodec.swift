@@ -1,6 +1,6 @@
 import Foundation
 
-enum RSASPkiCodecError: Error {
+enum RSASPkiCodecError: Error, Sendable {
     case invalidDER
     case unsupportedKeyFormat
 }

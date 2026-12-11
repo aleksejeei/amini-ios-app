@@ -18,7 +18,7 @@ struct EncryptedPayload: Equatable, Sendable {
     let wrappedKeys: [WrappedDeviceKey]
 }
 
-enum MessageCryptoError: LocalizedError {
+enum MessageCryptoError: LocalizedError, Sendable {
     case invalidCiphertext
     case invalidKey
     case decryptionFailed
