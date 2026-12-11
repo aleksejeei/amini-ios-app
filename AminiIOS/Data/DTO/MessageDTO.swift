@@ -36,7 +36,7 @@ struct MessageDTO: Decodable {
         id = try container.decode(String.self, forKey: .id)
         chatID = try container.decode(String.self, forKey: .chatID)
         senderID = try container.decode(String.self, forKey: .senderID)
-        clientMessageID = try container.decode(String.self, forKey: .clientMessageID)
+        clientMessageID = try container.decode(String.self, forKey: .clientMessageID).lowercased()
         seq = try container.decodeIfPresent(Int64.self, forKey: .seq)
         type = try container.decodeIfPresent(String.self, forKey: .type) ?? "text"
         data = try container.decodeIfPresent(String.self, forKey: .data)
@@ -105,6 +105,27 @@ struct WSMessageSavedPayloadDTO: Decodable {
     let created_at: Int64?
     let status: String?
     let duplicate: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case client_msg_id
+        case message_id
+        case chat_id
+        case seq
+        case created_at
+        case status
+        case duplicate
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        client_msg_id = try container.decode(String.self, forKey: .client_msg_id).lowercased()
+        message_id = try container.decode(String.self, forKey: .message_id)
+        chat_id = try container.decode(String.self, forKey: .chat_id)
+        seq = try container.decodeIfPresent(Int64.self, forKey: .seq)
+        created_at = try container.decodeIfPresent(Int64.self, forKey: .created_at)
+        status = try container.decodeIfPresent(String.self, forKey: .status)
+        duplicate = try container.decodeIfPresent(Bool.self, forKey: .duplicate)
+    }
 }
 
 struct WSStatusUpdatePayloadDTO: Decodable {

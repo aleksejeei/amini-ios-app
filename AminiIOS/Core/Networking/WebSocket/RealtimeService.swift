@@ -74,7 +74,7 @@ actor RealtimeService {
     }
 
     @discardableResult
-    func send<Payload: Encodable>(type: String, payload: Payload, id: String = UUID().uuidString) async throws -> String {
+    func send<Payload: Encodable>(type: String, payload: Payload, id: String = UUID().uuidString.lowercased()) async throws -> String {
         guard shouldRun, let webSocketTask else { throw AppError.offline }
         let payloadData = try JSONEncoder.amini.encode(payload)
         let payloadObject = try JSONSerialization.jsonObject(with: payloadData)
@@ -140,7 +140,7 @@ actor RealtimeService {
 
     private func sendApplicationPing(_ task: URLSessionWebSocketTask) async -> Bool {
         guard webSocketTask === task else { return false }
-        let pingID = UUID().uuidString
+        let pingID = UUID().uuidString.lowercased()
         pendingPongIDs.insert(pingID)
         do {
             _ = try await send(type: "ping", payload: EmptyPayloadDTO(), id: pingID)

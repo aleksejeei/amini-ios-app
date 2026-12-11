@@ -60,4 +60,23 @@ final class BackendContractTests: XCTestCase {
         XCTAssertTrue(DirectChatID.isDirectID(expected))
         XCTAssertFalse(DirectChatID.isDirectID("28ae0119-4e45-4ace-856e-0a794644d5a8"))
     }
+
+    func testMessageDTONormalizesUppercaseClientMessageID() throws {
+        let uppercaseID = "4CB12FE3-A77B-4522-A588-2CCB49581F06"
+        let json = """
+        {"id":"5c2cc9ca-b5cc-47c2-b522-e507cd7a5e11","chat_id":"chat","sender_id":"user","client_msg_id":"\(uppercaseID)","seq":3,"type":"text","data":"cipher","iv":"iv","key":"key","mentions":[],"created_at":1797003087293,"available":true,"status":"sent"}
+        """
+        let message = try JSONDecoder.amini.decode(MessageDTO.self, from: Data(json.utf8))
+        XCTAssertEqual(message.clientMessageID, uppercaseID.lowercased())
+    }
+
+    func testMessageSavedPayloadNormalizesUppercaseClientMessageID() throws {
+        let uppercaseID = "4CB12FE3-A77B-4522-A588-2CCB49581F06"
+        let json = """
+        {"client_msg_id":"\(uppercaseID)","message_id":"5c2cc9ca-b5cc-47c2-b522-e507cd7a5e11","chat_id":"chat","seq":3,"created_at":1797003087293,"status":"sent","duplicate":false}
+        """
+        let payload = try JSONDecoder.amini.decode(WSMessageSavedPayloadDTO.self, from: Data(json.utf8))
+        XCTAssertEqual(payload.client_msg_id, uppercaseID.lowercased())
+    }
+
 }

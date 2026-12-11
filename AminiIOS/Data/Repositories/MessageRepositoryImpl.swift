@@ -110,7 +110,7 @@ actor MessageRepositoryImpl: MessageRepository {
             throw AppError.invalidResponse
         }
 
-        let clientMessageID = UUID().uuidString
+        let clientMessageID = UUID().uuidString.lowercased()
         let local = Message(
             id: "local-\(clientMessageID)",
             chatID: storageChatID,
@@ -246,18 +246,23 @@ actor MessageRepositoryImpl: MessageRepository {
     }
 
     private func processMessageSaved(_ payload: WSMessageSavedPayloadDTO) async {
-        retriedClientMessageIDs.remove(payload.client_msg_id)
-        let messages = await messageStore.messages(chatID: payload.chat_id)
-        guard var message = messages.first(where: { $0.clientMessageID == payload.client_msg_id }) else {
+        let clientMessageID = payload.client_msg_id.lowercased()
+        retriedClientMessageIDs.remove(clientMessageID)
+        guard var message = await messageStore.message(clientMessageID: clientMessageID) else {
             bus.yield(.chatInvalidated)
             return
         }
+        if message.chatID != payload.chat_id {
+            await messageStore.remove(messageID: message.id, chatID: message.chatID)
+            message.chatID = payload.chat_id
+        }
+        message.clientMessageID = clientMessageID
         message.id = payload.message_id
         message.seq = payload.seq
         if let createdAt = Date.fromUnixMilliseconds(payload.created_at) {
             message.createdAt = createdAt
         }
-        message.status = .sent
+        message.status = MessageMapper.status(payload.status, isOutgoing: message.isOutgoing)
         message.errorMessage = nil
         await messageStore.upsert(message)
         bus.yield(.messageUpserted(message))
@@ -345,7 +350,7 @@ actor MessageRepositoryImpl: MessageRepository {
             keys: encrypted.wrappedKeys.map { WSMessageKeyDTO(device_id: $0.deviceID, key: $0.wrappedKeyBase64) },
             mentions: []
         )
-        let correlationID = UUID().uuidString
+        let correlationID = UUID().uuidString.lowercased()
         let obsoleteCorrelationIDs = correlationToClientMessageID.compactMap { entry -> String? in
             entry.value == message.clientMessageID ? entry.key : nil
         }
@@ -455,7 +460,8 @@ actor MessageRepositoryImpl: MessageRepository {
     }
 
     private func pendingMessage(clientMessageID: String) async -> Message? {
-        await messageStore.pendingOutgoingMessages().first(where: { $0.clientMessageID == clientMessageID })
+        let canonicalID = clientMessageID.lowercased()
+        return await messageStore.pendingOutgoingMessages().first(where: { $0.clientMessageID.lowercased() == canonicalID })
     }
 
     private func synchronize() async {

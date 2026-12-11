@@ -4,11 +4,15 @@ actor LocalMessageStore {
     private let fileManager: FileManager
     private let rootDirectory: URL
 
-    init(fileManager: FileManager = .default) {
+    init(fileManager: FileManager = .default, rootDirectory customRootDirectory: URL? = nil) {
         self.fileManager = fileManager
-        let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? fileManager.temporaryDirectory
-        rootDirectory = base.appendingPathComponent("Amini/Messages", isDirectory: true)
+        if let customRootDirectory {
+            rootDirectory = customRootDirectory
+        } else {
+            let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? fileManager.temporaryDirectory
+            rootDirectory = base.appendingPathComponent("Amini/Messages", isDirectory: true)
+        }
         try? fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
         try? fileManager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: rootDirectory.path)
     }
@@ -16,46 +20,76 @@ actor LocalMessageStore {
     func messages(chatID: String) -> [Message] {
         let url = fileURL(chatID: chatID)
         guard let data = try? Data(contentsOf: url),
-              let messages = try? JSONDecoder.amini.decode([Message].self, from: data) else {
+              let storedMessages = try? JSONDecoder.amini.decode([Message].self, from: data) else {
             return []
         }
-        return sorted(messages)
+        let normalized = normalizeAndDeduplicate(storedMessages)
+        if normalized.changed {
+            save(sorted(normalized.messages), chatID: chatID)
+        }
+        return sorted(normalized.messages)
+    }
+
+    func message(clientMessageID: String) -> Message? {
+        let canonicalID = canonicalClientMessageID(clientMessageID)
+        guard !canonicalID.isEmpty else { return nil }
+        for file in messageFiles() {
+            let chatID = file.deletingPathExtension().lastPathComponent
+            if let message = messages(chatID: chatID).first(where: { canonicalClientMessageID($0.clientMessageID) == canonicalID }) {
+                return message
+            }
+        }
+        return nil
     }
 
     func upsert(_ message: Message) {
-        var messages = messages(chatID: message.chatID)
-        if let index = messages.firstIndex(where: { $0.id == message.id || ($0.clientMessageID == message.clientMessageID && $0.chatID == message.chatID) }) {
-            messages[index] = merge(existing: messages[index], incoming: message)
+        var incoming = message
+        incoming.clientMessageID = canonicalClientMessageID(incoming.clientMessageID)
+
+        var messages = messages(chatID: incoming.chatID)
+        if let index = messages.firstIndex(where: {
+            $0.id == incoming.id
+                || (!$0.clientMessageID.isEmpty && $0.clientMessageID == incoming.clientMessageID && $0.chatID == incoming.chatID)
+        }) {
+            messages[index] = merge(existing: messages[index], incoming: incoming)
+        } else if incoming.isOutgoing,
+                  !incoming.clientMessageID.isEmpty,
+                  let crossChatDuplicate = self.message(clientMessageID: incoming.clientMessageID),
+                  crossChatDuplicate.chatID != incoming.chatID {
+            remove(messageID: crossChatDuplicate.id, chatID: crossChatDuplicate.chatID)
+            messages.append(merge(existing: crossChatDuplicate, incoming: incoming))
         } else {
-            messages.append(message)
+            messages.append(incoming)
         }
-        save(sorted(messages), chatID: message.chatID)
+        save(sorted(messages), chatID: incoming.chatID)
+    }
+
+    func remove(messageID: String, chatID: String) {
+        var messages = messages(chatID: chatID)
+        let countBeforeRemoval = messages.count
+        messages.removeAll { $0.id == messageID }
+        if messages.count != countBeforeRemoval {
+            save(sorted(messages), chatID: chatID)
+        }
     }
 
     func replaceAll(_ newMessages: [Message], chatID: String) {
-        save(sorted(newMessages), chatID: chatID)
+        save(sorted(normalizeAndDeduplicate(newMessages).messages), chatID: chatID)
     }
 
     func pendingOutgoingMessages() -> [Message] {
-        guard let files = try? fileManager.contentsOfDirectory(at: rootDirectory, includingPropertiesForKeys: nil) else {
-            return []
-        }
         var result: [Message] = []
-        for file in files where file.pathExtension == "json" {
-            guard let data = try? Data(contentsOf: file),
-                  let messages = try? JSONDecoder.amini.decode([Message].self, from: data) else {
-                continue
-            }
-            result.append(contentsOf: messages.filter { $0.isOutgoing && ($0.status == .sending || $0.status == .failed) })
+        for file in messageFiles() {
+            let chatID = file.deletingPathExtension().lastPathComponent
+            result.append(contentsOf: messages(chatID: chatID).filter {
+                $0.isOutgoing && ($0.status == .sending || $0.status == .failed)
+            })
         }
         return result.sorted { $0.createdAt < $1.createdAt }
     }
 
     func clear() {
-        guard let files = try? fileManager.contentsOfDirectory(at: rootDirectory, includingPropertiesForKeys: nil) else {
-            return
-        }
-        for file in files where file.pathExtension == "json" {
+        for file in messageFiles() {
             try? fileManager.removeItem(at: file)
         }
     }
@@ -65,7 +99,7 @@ actor LocalMessageStore {
         if merged.text == nil {
             merged.text = existing.text
         }
-        if rank(existing.status) > rank(incoming.status), incoming.status != .sending {
+        if rank(existing.status) > rank(incoming.status) {
             merged.status = existing.status
         }
         if merged.recipientID == nil {
@@ -75,6 +109,49 @@ actor LocalMessageStore {
             merged.errorMessage = existing.errorMessage
         }
         return merged
+    }
+
+    private func mergeDuplicate(_ first: Message, _ second: Message) -> Message {
+        let firstIsLocalPlaceholder = first.id.hasPrefix("local-")
+        let secondIsLocalPlaceholder = second.id.hasPrefix("local-")
+        if firstIsLocalPlaceholder != secondIsLocalPlaceholder {
+            let local = firstIsLocalPlaceholder ? first : second
+            let server = firstIsLocalPlaceholder ? second : first
+            return merge(existing: local, incoming: server)
+        }
+        if rank(second.status) > rank(first.status) {
+            return merge(existing: first, incoming: second)
+        }
+        return merge(existing: second, incoming: first)
+    }
+
+    private func normalizeAndDeduplicate(_ input: [Message]) -> (messages: [Message], changed: Bool) {
+        var result: [Message] = []
+        var changed = false
+
+        for storedMessage in input {
+            var message = storedMessage
+            let canonicalID = canonicalClientMessageID(message.clientMessageID)
+            if canonicalID != message.clientMessageID {
+                message.clientMessageID = canonicalID
+                changed = true
+            }
+
+            if let index = result.firstIndex(where: {
+                $0.id == message.id
+                    || (!$0.clientMessageID.isEmpty && $0.clientMessageID == message.clientMessageID && $0.chatID == message.chatID)
+            }) {
+                result[index] = mergeDuplicate(result[index], message)
+                changed = true
+            } else {
+                result.append(message)
+            }
+        }
+        return (result, changed)
+    }
+
+    private func canonicalClientMessageID(_ value: String) -> String {
+        value.lowercased()
     }
 
     private func rank(_ status: MessageStatus) -> Int {
@@ -105,6 +182,13 @@ actor LocalMessageStore {
         } catch {
             AppLogger.persistenceError("Message cache write failed")
         }
+    }
+
+    private func messageFiles() -> [URL] {
+        guard let files = try? fileManager.contentsOfDirectory(at: rootDirectory, includingPropertiesForKeys: nil) else {
+            return []
+        }
+        return files.filter { $0.pathExtension == "json" }
     }
 
     private func fileURL(chatID: String) -> URL {
