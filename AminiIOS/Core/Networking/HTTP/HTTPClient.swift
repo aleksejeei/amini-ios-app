@@ -83,6 +83,47 @@ final class HTTPClient: @unchecked Sendable {
         try await sendVoid(path: path, method: "DELETE", body: nil, requiresAuth: requiresAuth, isRetry: false)
     }
 
+    func getData(_ path: String, query: [URLQueryItem] = [], accept: String = "application/json",
+                 requiresAuth: Bool = true) async throws -> Data {
+        try await sendData(path: path, method: "GET", query: query, body: nil, contentType: nil,
+                           accept: accept, requiresAuth: requiresAuth, isRetry: false)
+    }
+
+    func postMultipart(_ path: String, body: Data, boundary: String) async throws -> Data {
+        try await sendData(path: path, method: "POST", query: [], body: body,
+                           contentType: "multipart/form-data; boundary=\(boundary)",
+                           accept: "application/json", requiresAuth: true, isRetry: false)
+    }
+
+    private func sendData(path: String, method: String, query: [URLQueryItem], body: Data?,
+                          contentType: String?, accept: String, requiresAuth: Bool, isRetry: Bool) async throws -> Data {
+        do {
+            let result = try await perform(path: path, method: method, query: query, body: nil,
+                                                     requiresAuth: requiresAuth, rawBody: body,
+                                                     contentType: contentType, accept: accept)
+            let (data, response) = (result.data, result.response)
+            if response.statusCode == 401 {
+                let code = errorCode(in: data)
+                if requiresAuth, code == "TOKEN_EXPIRED", !isRetry,
+                   let refreshHandler, try await refreshHandler() {
+                    return try await sendData(path: path, method: method, query: query, body: body,
+                                              contentType: contentType, accept: accept,
+                                              requiresAuth: requiresAuth, isRetry: true)
+                }
+                if requiresAuth, isSessionFailure(code) {
+                    await notifyAuthenticationFailure(sessionVersion: result.sessionVersion)
+                }
+            }
+            if requiresAuth, response.statusCode == 403, errorCode(in: data) == "ACCOUNT_BLOCKED" {
+                await notifyAuthenticationFailure(sessionVersion: result.sessionVersion)
+            }
+            try validate(data: data, response: response)
+            return data
+        } catch {
+            throw normalizedError(error)
+        }
+    }
+
     private func send<Response: Decodable>(
         path: String,
         method: String,
@@ -92,17 +133,23 @@ final class HTTPClient: @unchecked Sendable {
         isRetry: Bool
     ) async throws -> Response {
         do {
-            let (data, response) = try await perform(path: path, method: method, query: query, body: body, requiresAuth: requiresAuth)
+            let result = try await perform(path: path, method: method, query: query, body: body, requiresAuth: requiresAuth)
+            let (data, response) = (result.data, result.response)
             if response.statusCode == 401 {
-                if requiresAuth, !isRetry, let refreshHandler {
+                let code = errorCode(in: data)
+                if requiresAuth, code == "TOKEN_EXPIRED", !isRetry, let refreshHandler {
                     let refreshed = try await refreshHandler()
                     if refreshed {
                         return try await send(path: path, method: method, query: query, body: body, requiresAuth: requiresAuth, isRetry: true)
                     }
                 }
-                if requiresAuth || path == "/auth/refresh" {
-                    await authenticationFailureHandler?()
+                if (requiresAuth || path == "/auth/refresh") && isSessionFailure(code) {
+                    await notifyAuthenticationFailure(sessionVersion: result.sessionVersion)
                 }
+            }
+            if (requiresAuth || path == "/auth/refresh"), response.statusCode == 403,
+               errorCode(in: data) == "ACCOUNT_BLOCKED" {
+                await notifyAuthenticationFailure(sessionVersion: result.sessionVersion)
             }
             try validate(data: data, response: response)
             if data.isEmpty {
@@ -125,18 +172,24 @@ final class HTTPClient: @unchecked Sendable {
         isRetry: Bool
     ) async throws {
         do {
-            let (data, response) = try await perform(path: path, method: method, query: [], body: body, requiresAuth: requiresAuth)
+            let result = try await perform(path: path, method: method, query: [], body: body, requiresAuth: requiresAuth)
+            let (data, response) = (result.data, result.response)
             if response.statusCode == 401 {
-                if requiresAuth, !isRetry, let refreshHandler {
+                let code = errorCode(in: data)
+                if requiresAuth, code == "TOKEN_EXPIRED", !isRetry, let refreshHandler {
                     let refreshed = try await refreshHandler()
                     if refreshed {
                         try await sendVoid(path: path, method: method, body: body, requiresAuth: requiresAuth, isRetry: true)
                         return
                     }
                 }
-                if requiresAuth || path == "/auth/refresh" {
-                    await authenticationFailureHandler?()
+                if (requiresAuth || path == "/auth/refresh") && isSessionFailure(code) {
+                    await notifyAuthenticationFailure(sessionVersion: result.sessionVersion)
                 }
+            }
+            if (requiresAuth || path == "/auth/refresh"), response.statusCode == 403,
+               errorCode(in: data) == "ACCOUNT_BLOCKED" {
+                await notifyAuthenticationFailure(sessionVersion: result.sessionVersion)
             }
             try validate(data: data, response: response)
         } catch {
@@ -149,20 +202,30 @@ final class HTTPClient: @unchecked Sendable {
         method: String,
         query: [URLQueryItem],
         body: (any Encodable)?,
-        requiresAuth: Bool
-    ) async throws -> (Data, HTTPURLResponse) {
+        requiresAuth: Bool,
+        rawBody: Data? = nil,
+        contentType: String? = nil,
+        accept: String = "application/json"
+    ) async throws -> (data: Data, response: HTTPURLResponse, sessionVersion: Int) {
         let url = try makeURL(path: path, query: query)
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(accept, forHTTPHeaderField: "Accept")
         if let body {
             request.httpBody = try JSONEncoder.amini.encode(AnyEncodable(body))
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        } else if let rawBody {
+            request.httpBody = rawBody
+            if let contentType {
+                request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+            }
         }
+        var sessionVersion = await tokenStore.sessionLifecycleVersion()
         if requiresAuth {
             var token = await tokenStore.accessToken()
             if (token?.isEmpty != false), let refreshHandler, try await refreshHandler() {
                 token = await tokenStore.accessToken()
+                sessionVersion = await tokenStore.sessionLifecycleVersion()
             }
             guard let token, !token.isEmpty else {
                 throw AppError.missingAccessToken
@@ -174,7 +237,12 @@ final class HTTPClient: @unchecked Sendable {
         guard let httpResponse = response as? HTTPURLResponse else {
             throw AppError.invalidResponse
         }
-        return (data, httpResponse)
+        return (data, httpResponse, sessionVersion)
+    }
+
+    private func notifyAuthenticationFailure(sessionVersion: Int) async {
+        guard await tokenStore.sessionLifecycleVersion() == sessionVersion else { return }
+        await authenticationFailureHandler?()
     }
 
     private func normalizedError(_ error: Error) -> Error {
@@ -197,6 +265,15 @@ final class HTTPClient: @unchecked Sendable {
         }
         AppLogger.networkError("Request failed: \(error.localizedDescription)")
         return error
+    }
+
+    private func errorCode(in data: Data) -> String? {
+        try? JSONDecoder.amini.decode(APIErrorResponseDTO.self, from: data).error.code
+    }
+
+    private func isSessionFailure(_ code: String?) -> Bool {
+        guard let code else { return false }
+        return ["TOKEN_MISSING", "TOKEN_INVALID", "TOKEN_EXPIRED", "REFRESH_EXPIRED", "TOKEN_REUSED"].contains(code)
     }
 
     private func validate(data: Data, response: HTTPURLResponse) throws {

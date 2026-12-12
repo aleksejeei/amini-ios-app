@@ -135,8 +135,40 @@ struct WSStatusUpdatePayloadDTO: Decodable {
     let message_id: String
     let chat_id: String
     let status: String
-    let by: String?
-    let at: Int64?
+    let by: String
+    let at: Int64
+}
+
+struct WSUnreadUpdatePayloadDTO: Decodable {
+    let chat_id: String
+    let count: Int
+}
+
+
+struct WSPresencePayloadDTO: Decodable {
+    let user_id: String
+    let online: Bool
+}
+
+struct WSNotificationPayloadDTO: Decodable {
+    let chat_id: String
+    let message_id: String
+    let sender_id: String
+    let priority: String
+}
+
+struct WSGroupUpdatedPayloadDTO: Decodable {
+    let chat_id: String
+    let action: String
+    let name: String?
+    let user_id: String?
+    let role: String?
+}
+
+struct WSDeviceEventPayloadDTO: Decodable {
+    let event: String
+    let device_id: String
+    let fingerprint: String?
 }
 
 struct WSAuthOKPayloadDTO: Decodable {

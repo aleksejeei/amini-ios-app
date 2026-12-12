@@ -30,6 +30,11 @@ final class ChatRepositoryImpl: ChatRepository, @unchecked Sendable {
         await chatStore.load()
     }
 
+    func groups() async throws -> [Chat] {
+        let response = try await chatAPI.groups()
+        return response.items.map(ChatMapper.domain)
+    }
+
     func createGroup(name: String, memberIDs: [String]) async throws -> Chat {
         let response = try await chatAPI.createGroup(name: name, memberIDs: memberIDs)
         let chat = Chat(id: response.chat_id, kind: .group, title: name, createdAt: Date())
@@ -43,6 +48,20 @@ final class ChatRepositoryImpl: ChatRepository, @unchecked Sendable {
     func group(chatID: String) async throws -> GroupDetails {
         let dto = try await chatAPI.group(chatID: chatID)
         return ChatMapper.domain(dto)
+    }
+
+    func addMember(chatID: String, userID: String, role: GroupRole) async throws {
+        guard role != .owner else { throw AppError.invalidResponse }
+        try await chatAPI.addMember(chatID: chatID, userID: userID, role: role.rawValue)
+    }
+
+    func changeMemberRole(chatID: String, userID: String, role: GroupRole) async throws {
+        guard role != .owner else { throw AppError.invalidResponse }
+        try await chatAPI.changeMemberRole(chatID: chatID, userID: userID, role: role.rawValue)
+    }
+
+    func removeMember(chatID: String, userID: String) async throws {
+        try await chatAPI.removeMember(chatID: chatID, userID: userID)
     }
 
     func setNotificationsMuted(_ muted: Bool, chatID: String) async throws {
@@ -125,17 +144,17 @@ final class ChatRepositoryImpl: ChatRepository, @unchecked Sendable {
     private func userDirectory() async -> [UserDTO] {
         var result: [UserDTO] = []
         var cursor: String?
-        var pages = 0
+        var visitedCursors = Set<String>()
         repeat {
             do {
                 let response = try await userAPI.searchUsers(query: "", limit: 50, cursor: cursor)
                 result.append(contentsOf: response.items)
                 cursor = response.next_cursor?.isEmpty == false ? response.next_cursor : nil
-                pages += 1
+                if let cursor, !visitedCursors.insert(cursor).inserted { return result }
             } catch {
                 return result
             }
-        } while cursor != nil && pages < 5
+        } while cursor != nil
         return result
     }
 

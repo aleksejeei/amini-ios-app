@@ -53,5 +53,22 @@ struct Chat: Identifiable, Codable, Hashable, Sendable {
 struct GroupDetails: Hashable, Sendable {
     let chatID: String
     let name: String
-    let memberIDs: [String]
+    let members: [GroupMember]
+
+    var memberIDs: [String] { members.map(\.userID) }
+}
+
+enum GroupRole: String, Hashable, Sendable {
+    case owner, admin, member
+}
+
+struct GroupMember: Hashable, Identifiable, Sendable {
+    let userID: String
+    let role: GroupRole
+    let joinedAt: Date
+    let visibleFromSeq: Int64
+    let lastReadSeq: Int64
+    let notificationsMuted: Bool
+
+    var id: String { userID }
 }

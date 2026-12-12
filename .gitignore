@@ -1,5 +1,4 @@
-# API documentation is supplied locally and is not part of the app repository.
-docs-api/
+# The pinned API contract in docs-api/ is versioned with the client.
 
 # Generated Xcode project and build outputs
 Amini.xcodeproj/

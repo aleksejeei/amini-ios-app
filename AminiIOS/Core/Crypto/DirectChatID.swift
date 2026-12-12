@@ -10,6 +10,6 @@ enum DirectChatID {
     }
 
     static func isDirectID(_ id: String) -> Bool {
-        id.count == 64 && id.allSatisfy { $0.isHexDigit }
+        id.count == 64 && id == id.lowercased() && id.allSatisfy { $0.isHexDigit }
     }
 }

@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import Amini
 
@@ -110,6 +111,75 @@ final class LocalMessageStoreTests: XCTestCase {
         let messages = await store.messages(chatID: "chat")
         XCTAssertEqual(messages.count, 1)
         XCTAssertEqual(messages[0].status, .sent)
+    }
+
+    func testMessageInitializerPreservesAttachmentAndSenderDevice() {
+        let attachment = FileAttachment(fileID: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee0",
+                                        name: "note.txt", mime: "text/plain", size: 4,
+                                        fileKeyBase64: Data(repeating: 1, count: 32).base64EncodedString(),
+                                        fileIVBase64: Data(repeating: 2, count: 12).base64EncodedString())
+        let message = Message(id: "message", chatID: "chat", senderID: "sender",
+                              clientMessageID: "4cb12fe3-a77b-4522-a588-2ccb49581f06",
+                              seq: nil, type: .file, text: nil, createdAt: Date(),
+                              available: true, status: .sent, isOutgoing: false,
+                              recipientID: nil, errorMessage: nil,
+                              attachment: attachment, senderDeviceID: "device")
+        XCTAssertEqual(message.attachment, attachment)
+        XCTAssertEqual(message.senderDeviceID, "device")
+    }
+
+    func testSameClientMessageIDFromDifferentSenderDoesNotMerge() async {
+        let directory = makeTemporaryDirectory()
+        let store = LocalMessageStore(rootDirectory: directory)
+        let clientMessageID = "4cb12fe3-a77b-4522-a588-2ccb49581f06"
+        let outgoing = makeMessage(id: "local-\(clientMessageID)", clientMessageID: clientMessageID,
+                                   text: "Исходящее", status: .sending)
+        await store.upsert(outgoing)
+
+        var foreign = makeMessage(id: "server-foreign", clientMessageID: clientMessageID,
+                                  text: "Чужое", status: .received)
+        foreign.senderID = "other-user"
+        foreign.isOutgoing = false
+        foreign.senderDeviceID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        await store.upsert(foreign)
+
+        let messages = await store.messages(chatID: "chat")
+        XCTAssertEqual(messages.count, 2)
+        XCTAssertEqual(Set(messages.map(\.id)), [outgoing.id, foreign.id])
+    }
+
+    func testReadStatusPropagatesWithoutDowngradingNewerStates() async throws {
+        let directory = makeTemporaryDirectory()
+        let store = LocalMessageStore(rootDirectory: directory)
+        var first = makeMessage(id: "first", clientMessageID: UUID().uuidString, text: "1", status: .sent)
+        first.seq = 1
+        var second = makeMessage(id: "second", clientMessageID: UUID().uuidString, text: "2", status: .delivered)
+        second.seq = 2
+        var boundary = makeMessage(id: "boundary", clientMessageID: UUID().uuidString, text: "3", status: .delivered)
+        boundary.seq = 3
+        var foreign = makeMessage(id: "foreign", clientMessageID: UUID().uuidString, text: "4", status: .sent)
+        foreign.seq = 2
+        foreign.senderID = "other-user"
+        var thirdSender = makeMessage(id: "third", clientMessageID: UUID().uuidString, text: "5", status: .sent)
+        thirdSender.seq = 2
+        thirdSender.senderID = "third-user"
+        for message in [first, second, boundary, foreign, thirdSender] {
+            await store.upsert(message)
+        }
+
+        let result = try await store.applyStatusDurably(chatID: "chat", boundaryMessageID: "boundary", status: .read, byUserID: "other-user")
+        XCTAssertEqual(result?.changed, true)
+        let messages = await store.messages(chatID: "chat")
+        XCTAssertEqual(messages.first(where: { $0.id == "first" })?.status, .read)
+        XCTAssertEqual(messages.first(where: { $0.id == "second" })?.status, .read)
+        XCTAssertEqual(messages.first(where: { $0.id == "boundary" })?.status, .read)
+        XCTAssertEqual(messages.first(where: { $0.id == "foreign" })?.status, .sent)
+        XCTAssertEqual(messages.first(where: { $0.id == "third" })?.status, .read)
+
+        let stale = try await store.applyStatusDurably(chatID: "chat", boundaryMessageID: "first", status: .delivered, byUserID: "other-user")
+        XCTAssertEqual(stale?.changed, false)
+        let afterStale = await store.messages(chatID: "chat")
+        XCTAssertEqual(afterStale.first(where: { $0.id == "first" })?.status, .read)
     }
 
     private func makeTemporaryDirectory() -> URL {

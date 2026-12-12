@@ -5,6 +5,7 @@ enum AppError: LocalizedError, Equatable, Sendable {
     case missingAccessToken
     case missingSession
     case deviceKeyUnavailable
+    case keyTrustRequired
     case unsupportedPayload
     case offline
     case networkUnavailable
@@ -19,6 +20,8 @@ enum AppError: LocalizedError, Equatable, Sendable {
             return "Сессия закончилась. Войдите ещё раз."
         case .deviceKeyUnavailable:
             return "Ключ устройства недоступен. Попробуйте ещё раз."
+        case .keyTrustRequired:
+            return "Отпечаток ключа шифрования изменился. Сверьте его и подтвердите доверие перед отправкой."
         case .unsupportedPayload:
             return "Этот тип сообщения пока не поддерживается."
         case .offline:

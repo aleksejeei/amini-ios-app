@@ -9,15 +9,8 @@ private actor RefreshCoordinator {
         }
         let task = Task { try await operation() }
         inFlight = task
-        Task {
-            _ = await task.result
-            finishRefresh()
-        }
+        defer { inFlight = nil }
         return try await task.value
-    }
-
-    private func finishRefresh() {
-        inFlight = nil
     }
 }
 
@@ -54,20 +47,30 @@ final class AuthRepositoryImpl: AuthRepository, @unchecked Sendable {
     func login(username: String, password: String) async throws -> User {
         let binding = try profileStore.binding(username: username)
         let initialDevice: DeviceLoginDTO
-        if let binding {
-            _ = try deviceKeyManager.publicKeySPKIBase64(deviceID: binding.deviceID)
+        var reusedBoundDevice = false
+        if let binding, (try? deviceKeyManager.publicKeySPKIBase64(deviceID: binding.deviceID)) != nil {
             initialDevice = .existing(deviceID: binding.deviceID)
+            reusedBoundDevice = true
         } else {
             initialDevice = .newDevice(name: deviceName())
         }
 
-        let response = try await authAPI.login(username: username, password: password, device: initialDevice)
+        var response: LoginResponseDTO
+        do {
+            response = try await authAPI.login(username: username, password: password, device: initialDevice)
+        } catch let error as APIError where binding != nil && error.code == "TOKEN_INVALID" {
+            response = try await authAPI.login(username: username, password: password,
+                                               device: .newDevice(name: deviceName()))
+            reusedBoundDevice = false
+        }
         let user = UserMapper.domain(response.user)
         guard user.username.lowercased() == username.lowercased(),
+              !response.access_token.isEmpty, response.expires_in > 0,
+              response.token_type.lowercased() == "bearer",
               UUID(uuidString: response.device_id) != nil, UUID(uuidString: user.id) != nil,
-              binding?.deviceID ?? response.device_id == response.device_id,
-              binding?.userID ?? user.id == user.id else { throw AppError.invalidResponse }
-        if binding == nil {
+              !reusedBoundDevice || binding?.deviceID == response.device_id,
+              (binding?.userID ?? user.id) == user.id else { throw AppError.invalidResponse }
+        if !reusedBoundDevice {
             try deviceKeyManager.ensureKeyPair(deviceID: response.device_id)
         }
         let expiresAt = Date().addingTimeInterval(TimeInterval(response.expires_in))
@@ -81,6 +84,7 @@ final class AuthRepositoryImpl: AuthRepository, @unchecked Sendable {
             try await ensureDeviceKeyRegistered()
             try profileStore.saveBinding(username: user.username, userID: user.id, deviceID: response.device_id)
         } catch {
+            try? await authAPI.logout()
             await sessionStore.clear()
             profileStore.clearSessionMetadata()
             throw error
@@ -91,7 +95,10 @@ final class AuthRepositoryImpl: AuthRepository, @unchecked Sendable {
     }
 
     func restoreSession() async throws -> User? {
-        guard profileStore.loadDeviceID() != nil, let cachedUser = profileStore.loadUser() else {
+        guard let cachedDeviceID = profileStore.loadDeviceID(), let cachedUser = profileStore.loadUser(),
+              let binding = try? profileStore.binding(username: cachedUser.username),
+              binding.deviceID == cachedDeviceID,
+              binding.userID == nil || binding.userID == cachedUser.id else {
             return nil
         }
         do {
@@ -121,6 +128,10 @@ final class AuthRepositoryImpl: AuthRepository, @unchecked Sendable {
         let response = try await refreshCoordinator.refresh { [authAPI] in
             try await authAPI.refresh()
         }
+        guard !response.access_token.isEmpty, response.expires_in > 0,
+              response.token_type.lowercased() == "bearer" else {
+            throw AppError.invalidResponse
+        }
         let expiresAt = Date().addingTimeInterval(TimeInterval(response.expires_in))
         let applyResult = await sessionStore.applyRefreshedSession(
             user: user,
@@ -143,16 +154,12 @@ final class AuthRepositoryImpl: AuthRepository, @unchecked Sendable {
 
     func changePassword(currentPassword: String, newPassword: String) async throws {
         try await authAPI.changePassword(currentPassword: currentPassword, newPassword: newPassword)
-        await sessionStore.clear()
-        profileStore.clearSessionMetadata()
     }
 
     func deleteAccount() async throws {
         let username = (await sessionStore.user())?.username ?? profileStore.loadUser()?.username
         let deviceID = (await sessionStore.deviceID()) ?? profileStore.loadDeviceID()
         try await authAPI.deleteAccount()
-        await sessionStore.clear()
-        profileStore.clearSessionMetadata()
         profileStore.clearLastUsername()
         if let username { profileStore.clearDeviceMetadata(username: username) }
         if let deviceID {

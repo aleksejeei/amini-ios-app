@@ -2,19 +2,31 @@ import Foundation
 
 actor LocalMessageStore {
     private let fileManager: FileManager
-    private let rootDirectory: URL
+    private var rootDirectory: URL
+    private let accountsDirectory: URL?
 
     init(fileManager: FileManager = .default, rootDirectory customRootDirectory: URL? = nil) {
         self.fileManager = fileManager
         if let customRootDirectory {
             rootDirectory = customRootDirectory
+            accountsDirectory = nil
         } else {
             let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? fileManager.temporaryDirectory
             rootDirectory = base.appendingPathComponent("Amini/Messages", isDirectory: true)
+            accountsDirectory = base.appendingPathComponent("Amini/Accounts", isDirectory: true)
         }
         try? fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
         try? fileManager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: rootDirectory.path)
+    }
+
+    func activate(_ scope: StorageScope) throws {
+        guard let accountsDirectory else { return }
+        let directory = accountsDirectory.appendingPathComponent(scope.directoryName, isDirectory: true)
+            .appendingPathComponent("Messages", isDirectory: true)
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try fileManager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: directory.path)
+        rootDirectory = directory
     }
 
     func messages(chatID: String) -> [Message] {
@@ -42,26 +54,50 @@ actor LocalMessageStore {
         return nil
     }
 
+    func message(clientMessageID: String, senderID: String) -> Message? {
+        let canonicalID = canonicalClientMessageID(clientMessageID)
+        let canonicalSenderID = senderID.lowercased()
+        guard !canonicalID.isEmpty else { return nil }
+        for file in messageFiles() {
+            let chatID = file.deletingPathExtension().lastPathComponent
+            if let message = messages(chatID: chatID).first(where: {
+                canonicalClientMessageID($0.clientMessageID) == canonicalID &&
+                    $0.senderID.lowercased() == canonicalSenderID
+            }) {
+                return message
+            }
+        }
+        return nil
+    }
+
     func upsert(_ message: Message) {
+        do {
+            try upsertDurably(message)
+        } catch {
+            AppLogger.persistenceError("Message cache write failed")
+        }
+    }
+
+    func upsertDurably(_ message: Message) throws {
         var incoming = message
         incoming.clientMessageID = canonicalClientMessageID(incoming.clientMessageID)
 
         var messages = messages(chatID: incoming.chatID)
         if let index = messages.firstIndex(where: {
-            $0.id == incoming.id
-                || (!$0.clientMessageID.isEmpty && $0.clientMessageID == incoming.clientMessageID && $0.chatID == incoming.chatID)
+            $0.id == incoming.id || isSameLogicalMessage($0, incoming)
         }) {
             messages[index] = merge(existing: messages[index], incoming: incoming)
         } else if incoming.isOutgoing,
                   !incoming.clientMessageID.isEmpty,
-                  let crossChatDuplicate = self.message(clientMessageID: incoming.clientMessageID),
-                  crossChatDuplicate.chatID != incoming.chatID {
+                  let crossChatDuplicate = self.message(clientMessageID: incoming.clientMessageID, senderID: incoming.senderID),
+                  crossChatDuplicate.chatID != incoming.chatID,
+                  isCompatibleSenderDevice(crossChatDuplicate, incoming) {
             remove(messageID: crossChatDuplicate.id, chatID: crossChatDuplicate.chatID)
             messages.append(merge(existing: crossChatDuplicate, incoming: incoming))
         } else {
             messages.append(incoming)
         }
-        save(sorted(messages), chatID: incoming.chatID)
+        try persist(sorted(messages), chatID: incoming.chatID)
     }
 
     func remove(messageID: String, chatID: String) {
@@ -75,6 +111,37 @@ actor LocalMessageStore {
 
     func replaceAll(_ newMessages: [Message], chatID: String) {
         save(sorted(normalizeAndDeduplicate(newMessages).messages), chatID: chatID)
+    }
+
+    func replaceAllDurably(_ newMessages: [Message], chatID: String) throws {
+        try persist(sorted(normalizeAndDeduplicate(newMessages).messages), chatID: chatID)
+    }
+
+    func applyStatusDurably(chatID: String, boundaryMessageID: String, status: MessageStatus, byUserID: String) throws -> (boundary: Message, changed: Bool)? {
+        var messages = messages(chatID: chatID)
+        guard let boundaryIndex = messages.firstIndex(where: { $0.id == boundaryMessageID }) else { return nil }
+        let boundary = messages[boundaryIndex]
+        var changed = false
+
+        func update(_ index: Int, to newStatus: MessageStatus) {
+            guard rank(newStatus) > rank(messages[index].status) else { return }
+            messages[index].status = newStatus
+            changed = true
+        }
+
+        update(boundaryIndex, to: status)
+        if status == .read, let boundarySeq = boundary.seq {
+            let readerID = byUserID.lowercased()
+            for index in messages.indices {
+                guard index != boundaryIndex, messages[index].senderID.lowercased() != readerID,
+                      let seq = messages[index].seq, seq <= boundarySeq else { continue }
+                update(index, to: .read)
+            }
+        }
+        if changed {
+            try persist(sorted(messages), chatID: chatID)
+        }
+        return (messages[boundaryIndex], changed)
     }
 
     func pendingOutgoingMessages() -> [Message] {
@@ -119,8 +186,11 @@ actor LocalMessageStore {
 
     private func merge(existing: Message, incoming: Message) -> Message {
         var merged = incoming
-        if merged.text == nil, merged.available, merged.errorMessage == nil {
+        if merged.text == nil, merged.available, (merged.errorMessage == nil || merged.isOutgoing) {
             merged.text = existing.text
+        }
+        if merged.attachment == nil, merged.available, (merged.errorMessage == nil || merged.isOutgoing) {
+            merged.attachment = existing.attachment
         }
         if rank(existing.status) > rank(incoming.status),
            !(existing.status == .sending && incoming.status == .failed) {
@@ -128,6 +198,9 @@ actor LocalMessageStore {
         }
         if merged.recipientID == nil {
             merged.recipientID = existing.recipientID
+        }
+        if merged.senderDeviceID == nil {
+            merged.senderDeviceID = existing.senderDeviceID
         }
         return merged
     }
@@ -159,8 +232,7 @@ actor LocalMessageStore {
             }
 
             if let index = result.firstIndex(where: {
-                $0.id == message.id
-                    || (!$0.clientMessageID.isEmpty && $0.clientMessageID == message.clientMessageID && $0.chatID == message.chatID)
+                $0.id == message.id || isSameLogicalMessage($0, message)
             }) {
                 result[index] = mergeDuplicate(result[index], message)
                 changed = true
@@ -169,6 +241,22 @@ actor LocalMessageStore {
             }
         }
         return (result, changed)
+    }
+
+    private func isSameLogicalMessage(_ left: Message, _ right: Message) -> Bool {
+        guard !left.clientMessageID.isEmpty, !right.clientMessageID.isEmpty,
+              left.clientMessageID == right.clientMessageID,
+              left.chatID == right.chatID,
+              left.senderID.lowercased() == right.senderID.lowercased() else { return false }
+        return isCompatibleSenderDevice(left, right)
+    }
+
+    private func isCompatibleSenderDevice(_ left: Message, _ right: Message) -> Bool {
+        if let leftDevice = left.senderDeviceID?.lowercased(),
+           let rightDevice = right.senderDeviceID?.lowercased() {
+            return leftDevice == rightDevice
+        }
+        return true
     }
 
     private func canonicalClientMessageID(_ value: String) -> String {
@@ -197,12 +285,15 @@ actor LocalMessageStore {
 
     private func save(_ messages: [Message], chatID: String) {
         do {
-            let data = try JSONEncoder.amini.encode(messages)
-            let url = fileURL(chatID: chatID)
-            try data.write(to: url, options: [.atomic, .completeFileProtection])
+            try persist(messages, chatID: chatID)
         } catch {
             AppLogger.persistenceError("Message cache write failed")
         }
+    }
+
+    private func persist(_ messages: [Message], chatID: String) throws {
+        let data = try JSONEncoder.amini.encode(messages)
+        try data.write(to: fileURL(chatID: chatID), options: [.atomic, .completeFileProtection])
     }
 
     private func messageFiles() -> [URL] {

@@ -47,7 +47,7 @@ struct LoginResponseDTO: Decodable {
 
 struct RefreshResponseDTO: Decodable {
     let access_token: String
-    let token_type: String?
+    let token_type: String
     let expires_in: Int
 }
 

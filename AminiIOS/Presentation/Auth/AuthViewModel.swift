@@ -88,12 +88,13 @@ final class AuthViewModel: ObservableObject {
             let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
             guard username.count >= 3, username.count <= 50,
                   username.rangeOfCharacter(from: allowed.inverted) == nil,
-                  username.unicodeScalars.allSatisfy({ $0.isASCII }) else {
+                  username.unicodeScalars.allSatisfy({ $0.isASCII }),
+                  username.rangeOfCharacter(from: CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")) != nil else {
                 state.errorMessage = "Имя пользователя должно быть от 3 до 50 символов: латинские буквы, цифры, точка, дефис или подчёркивание."
                 return
             }
-            guard password.count >= 10 else {
-                state.errorMessage = "Пароль должен содержать не менее 10 символов."
+            guard (10...64).contains(password.unicodeScalars.count) else {
+                state.errorMessage = "Пароль должен содержать от 10 до 64 символов."
                 return
             }
             guard state.consentAccepted else {

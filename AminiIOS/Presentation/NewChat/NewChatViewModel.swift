@@ -101,10 +101,6 @@ final class NewChatViewModel: ObservableObject {
             state.errorMessage = "Введите название группы."
             return
         }
-        guard !state.selectedUserIDs.isEmpty else {
-            state.errorMessage = "Выберите хотя бы одного участника."
-            return
-        }
         guard state.selectedUserIDs.count <= 49 else {
             state.errorMessage = "В группе может быть не более 50 участников, включая вас."
             return

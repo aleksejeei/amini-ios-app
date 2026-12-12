@@ -76,6 +76,11 @@ struct MessageCrypto: Sendable {
         return try encryptPayload(payload, context: context, deviceKeys: deviceKeys)
     }
 
+    func encryptFileDescription(_ attachment: ClientFileDescription, context: MessageContext,
+                                deviceKeys: [DeviceEncryptionKey]) throws -> EncryptedPayload {
+        try encryptPayload(ClientMessagePayload.file(attachment).encoded(), context: context, deviceKeys: deviceKeys)
+    }
+
     private func encryptPayload(_ payload: Data, context: MessageContext, deviceKeys: [DeviceEncryptionKey]) throws -> EncryptedPayload {
         guard deviceKeys.contains(where: { $0.deviceID == context.senderDeviceID }) else {
             throw MessageCryptoError.invalidKey

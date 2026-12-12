@@ -92,15 +92,23 @@ final class ChatListViewModel: ObservableObject {
             refresh()
         case .connectionChanged(let connected):
             state.isConnected = connected
+        case .presenceSnapshot, .presenceChanged, .keyTrustRequired:
+            break
         }
     }
 
     private func updatePreview(with message: Message) {
         if let index = state.chats.firstIndex(where: { $0.id == message.chatID }) {
+            let currentDate = state.chats[index].lastMessageAt
+            guard currentDate == nil || message.createdAt >= (currentDate ?? .distantPast) else { return }
             state.chats[index].lastMessagePreview = message.displayText
             state.chats[index].lastMessageAt = message.createdAt
-            let chat = state.chats.remove(at: index)
-            state.chats.insert(chat, at: 0)
+            state.chats.sort { left, right in
+                let leftDate = left.lastMessageAt ?? left.createdAt ?? .distantPast
+                let rightDate = right.lastMessageAt ?? right.createdAt ?? .distantPast
+                if leftDate != rightDate { return leftDate > rightDate }
+                return left.displayTitle.localizedCaseInsensitiveCompare(right.displayTitle) == .orderedAscending
+            }
         } else {
             refresh()
         }

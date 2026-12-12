@@ -13,7 +13,7 @@ enum UserMapper {
     static func domain(_ dto: DeviceDTO) -> Device {
         Device(
             id: dto.deviceID,
-            name: dto.name ?? "Устройство",
+            name: dto.name,
             fingerprint: dto.fingerprint,
             createdAt: Date.fromUnixMilliseconds(dto.createdAt),
             revokedAt: Date.fromUnixMilliseconds(dto.revokedAt)

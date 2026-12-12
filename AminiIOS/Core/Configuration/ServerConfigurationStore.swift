@@ -15,29 +15,51 @@ final class ServerConfigurationStore: @unchecked Sendable {
         lock.unlock()
 
         if let stored, let url = URL(string: stored), Self.isValid(url) {
-            return url
+            return Self.canonicalURL(for: url)
         }
 
         if let bundled = Bundle.main.object(forInfoDictionaryKey: "AminiAPIBaseURL") as? String,
            let url = URL(string: bundled), Self.isValid(url) {
-            return url
+            return Self.canonicalURL(for: url)
         }
 
         return URL(string: "https://api.cdnfolder.ru")!
     }
 
     var baseURLString: String {
-        baseURL.absoluteString
+        Self.canonicalString(for: baseURL)
     }
 
     func setBaseURL(_ string: String) throws {
-        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.count > 1, trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
         guard let url = URL(string: trimmed), Self.isValid(url) else {
             throw AppError.invalidServerURL
         }
         lock.lock()
-        defaults.set(trimmed, forKey: Self.userDefaultsKey)
+        defaults.set(Self.canonicalString(for: url), forKey: Self.userDefaultsKey)
         lock.unlock()
+    }
+
+    private static func canonicalURL(for url: URL) -> URL {
+        URL(string: canonicalString(for: url)) ?? url
+    }
+
+    private static func canonicalString(for url: URL) -> String {
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let scheme = url.scheme?.lowercased()
+        components?.scheme = scheme
+        components?.host = url.host?.lowercased()
+        if (scheme == "https" && url.port == 443) || (scheme == "http" && url.port == 80) {
+            components?.port = nil
+        }
+        var value = components?.string ?? url.absoluteString
+        while value.count > 1, value.hasSuffix("/") {
+            value.removeLast()
+        }
+        return value
     }
 
     static func isValid(_ url: URL) -> Bool {

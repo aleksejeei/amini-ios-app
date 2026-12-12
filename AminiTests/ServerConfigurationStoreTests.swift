@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import Amini
 
@@ -23,5 +24,14 @@ final class ServerConfigurationStoreTests: XCTestCase {
     func testWebSocketURLPreservesBasePath() {
         let url = ServerConfigurationStore.webSocketURL(for: URL(string: "https://chat.example.com/backend")!)
         XCTAssertEqual(url?.absoluteString, "wss://chat.example.com/backend/ws")
+    }
+
+    func testServerURLCanonicalizationForStorageScope() throws {
+        let suiteName = "amini-server-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = ServerConfigurationStore(defaults: defaults)
+        try store.setBaseURL("HTTPS://EXAMPLE.COM:443/")
+        XCTAssertEqual(store.baseURLString, "https://example.com")
     }
 }

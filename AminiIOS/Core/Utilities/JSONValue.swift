@@ -3,6 +3,7 @@ import CoreFoundation
 
 indirect enum JSONValue: Codable, Equatable, Sendable {
     case string(String)
+    case integer(Int64)
     case number(Double)
     case bool(Bool)
     case object([String: JSONValue])
@@ -15,6 +16,8 @@ indirect enum JSONValue: Codable, Equatable, Sendable {
             self = .null
         } else if let value = try? container.decode(Bool.self) {
             self = .bool(value)
+        } else if let value = try? container.decode(Int64.self) {
+            self = .integer(value)
         } else if let value = try? container.decode(Double.self) {
             self = .number(value)
         } else if let value = try? container.decode(String.self) {
@@ -32,6 +35,7 @@ indirect enum JSONValue: Codable, Equatable, Sendable {
         var container = encoder.singleValueContainer()
         switch self {
         case .string(let value): try container.encode(value)
+        case .integer(let value): try container.encode(value)
         case .number(let value): try container.encode(value)
         case .bool(let value): try container.encode(value)
         case .object(let value): try container.encode(value)
@@ -47,6 +51,9 @@ indirect enum JSONValue: Codable, Equatable, Sendable {
         case let number as NSNumber:
             if CFGetTypeID(number) == CFBooleanGetTypeID() {
                 return .bool(number.boolValue)
+            }
+            if !["f", "d"].contains(String(cString: number.objCType)) {
+                return .integer(number.int64Value)
             }
             return .number(number.doubleValue)
         case let object as [String: Any]:
@@ -70,6 +77,7 @@ indirect enum JSONValue: Codable, Equatable, Sendable {
 
     var numberValue: Double? {
         if case .number(let number) = self { return number }
+        if case .integer(let number) = self { return Double(number) }
         return nil
     }
 

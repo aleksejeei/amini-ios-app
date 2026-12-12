@@ -6,7 +6,7 @@ enum RSASPkiCodecError: Error, Sendable {
 }
 
 enum RSASPkiCodec {
-    private static let rsaOIDAndNull = Data([
+    static let rsaOIDAndNull = Data([
         0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01,
         0x05, 0x00
     ])
@@ -65,7 +65,7 @@ enum RSASPkiCodec {
               wrapPKCS1PublicKey(pkcs1) == spki else { throw RSASPkiCodecError.unsupportedKeyFormat }
     }
 
-    private static func tlv(tag: UInt8, value: Data) -> Data {
+    static func tlv(tag: UInt8, value: Data) -> Data {
         var result = Data([tag])
         result.append(encodedLength(value.count))
         result.append(value)
@@ -85,7 +85,7 @@ enum RSASPkiCodec {
         return Data([UInt8(0x80 | bytes.count)] + bytes)
     }
 
-    private static func readTLV(_ data: Data, offset: inout Data.Index) throws -> (tag: UInt8, value: Data) {
+    static func readTLV(_ data: Data, offset: inout Data.Index) throws -> (tag: UInt8, value: Data) {
         guard offset < data.endIndex else { throw RSASPkiCodecError.invalidDER }
         let tag = data[offset]
         offset = data.index(after: offset)

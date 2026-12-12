@@ -1,12 +1,22 @@
+import Foundation
 import SwiftUI
+import UIKit
 
 @MainActor
 struct SettingsView: View {
+    @EnvironmentObject private var container: AppContainer
     @StateObject private var viewModel: SettingsViewModel
     @State private var showsPasswordSheet = false
     @State private var devicePendingRevocation: Device?
+    @State private var devicePendingRename: Device?
+    @State private var deviceRenameText = ""
     @State private var showsLogoutConfirmation = false
     @State private var showsDeleteAccountConfirmation = false
+    @State private var showsBackupSheet = false
+    @State private var backupPassword = ""
+    @State private var recoveryPassword = ""
+    @State private var backupForRecovery: KeyBackupInfo?
+    @State private var backupPendingDeletion: KeyBackupInfo?
 
     init(viewModel: SettingsViewModel) {
         _viewModel = StateObject(wrappedValue: viewModel)
@@ -17,17 +27,72 @@ struct SettingsView: View {
             accountSection
             securitySection
             devicesSection
+            backupsSection
             sessionSection
         }
         .navigationTitle("Настройки")
         .task {
             viewModel.send(.load)
+            viewModel.send(.loadBackups)
         }
         .refreshable {
             viewModel.send(.load)
         }
         .sheet(isPresented: $showsPasswordSheet) {
             passwordSheet
+        }
+        .sheet(isPresented: $showsBackupSheet, onDismiss: { backupPassword = "" }) {
+            NavigationStack {
+                Form {
+                    SecureField("Отдельный пароль резервной копии", text: $backupPassword)
+                    Text("Сохраните этот пароль отдельно от пароля входа. Без него копию нельзя прочитать.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button("Создать зашифрованную копию") {
+                        viewModel.send(.createBackup(backupPassword))
+                        backupPassword = ""
+                        showsBackupSheet = false
+                    }
+                    .disabled(backupPassword.isEmpty || viewModel.state.isProcessingBackup)
+                }
+                .navigationTitle("Копия ключа")
+            }
+        }
+        .sheet(item: $backupForRecovery, onDismiss: { recoveryPassword = "" }) { backup in
+            NavigationStack {
+                Form {
+                    Text("Исходное устройство: \(backup.deviceID)")
+                        .font(.footnote).textSelection(.enabled)
+                    SecureField("Пароль резервной копии", text: $recoveryPassword)
+                    Button("Восстановить доступную историю") {
+                        viewModel.send(.restoreHistory(backup.deviceID, recoveryPassword))
+                        recoveryPassword = ""
+                        backupForRecovery = nil
+                    }
+                    .disabled(recoveryPassword.isEmpty || viewModel.state.isProcessingBackup)
+                }
+                .navigationTitle("Восстановление")
+            }
+        }
+        .confirmationDialog("Удалить резервную копию?", isPresented: Binding(
+            get: { backupPendingDeletion != nil },
+            set: { if !$0 { backupPendingDeletion = nil } }
+        )) {
+            Button("Удалить копию", role: .destructive) {
+                if let backup = backupPendingDeletion {
+                    viewModel.send(.deleteBackup(backup.deviceID))
+                }
+                backupPendingDeletion = nil
+            }
+        } message: {
+            Text("Доступ к старой истории на новом устройстве может быть утрачен.")
+        }
+        .sheet(isPresented: Binding(
+            get: { viewModel.state.exportURL != nil },
+            set: { if !$0 { viewModel.send(.dismissExport) } }
+        )) {
+            if let url = viewModel.state.exportURL {
+                ExportShareSheet(fileURL: url)
+            }
         }
         .confirmationDialog(
             "Отозвать устройство?",
@@ -49,6 +114,21 @@ struct SettingsView: View {
         } message: {
             if let device = devicePendingRevocation {
                 Text("«\(device.name)» потеряет доступ к аккаунту. Это действие нельзя отменить.")
+            }
+        }
+        .alert("Имя устройства", isPresented: Binding(
+            get: { devicePendingRename != nil },
+            set: { if !$0 { devicePendingRename = nil } }
+        )) {
+            TextField("Название", text: $deviceRenameText)
+            Button("Сохранить") {
+                if let device = devicePendingRename {
+                    viewModel.send(.renameDevice(device, deviceRenameText))
+                }
+                devicePendingRename = nil
+            }
+            Button("Отмена", role: .cancel) {
+                devicePendingRename = nil
             }
         }
         .confirmationDialog("Выйти из аккаунта?", isPresented: $showsLogoutConfirmation, titleVisibility: .visible) {
@@ -84,6 +164,22 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+            }
+            Button {
+                viewModel.send(.export)
+            } label: {
+                HStack {
+                    Text("Экспортировать данные")
+                    if viewModel.state.isExporting { ProgressView() }
+                }
+            }
+            .disabled(viewModel.state.isExporting)
+            NavigationLink("Администрирование / аудит") {
+                AdminView(model: container.makeAdminViewModel())
+            }
+            Button("Проверить доступность сервера") { viewModel.send(.checkServer) }
+            if let diagnostic = viewModel.state.serverDiagnostic {
+                Text(diagnostic).font(.footnote).foregroundStyle(.secondary)
             }
         }
     }
@@ -137,13 +233,47 @@ struct SettingsView: View {
                     }
                     Spacer()
                     if !device.isRevoked {
-                        Button("Отозвать") {
-                            devicePendingRevocation = device
+                        VStack(alignment: .trailing, spacing: 6) {
+                            Button("Переименовать") {
+                                deviceRenameText = device.name
+                                devicePendingRename = device
+                            }
+                            Button("Отозвать") {
+                                devicePendingRevocation = device
+                            }
+                            .foregroundStyle(.red)
                         }
                         .font(.caption)
-                        .foregroundStyle(.red)
                     }
                 }
+            }
+        }
+    }
+
+    private var backupsSection: some View {
+        Section("Резервные копии ключей") {
+            Button("Создать копию этого устройства") { showsBackupSheet = true }
+                .disabled(viewModel.state.isProcessingBackup)
+            ForEach(viewModel.state.keyBackups) { backup in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(backup.deviceID)
+                        .font(.caption.monospaced()).textSelection(.enabled)
+                    Text("Обновлено \(backup.updatedAt.formatted())")
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        if backup.deviceID != viewModel.state.currentDeviceID {
+                            Button("Восстановить") { backupForRecovery = backup }
+                                .disabled(viewModel.state.isProcessingBackup)
+                        }
+                        Button("Удалить копию", role: .destructive) { backupPendingDeletion = backup }
+                            .disabled(viewModel.state.isProcessingBackup)
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+            if viewModel.state.isProcessingBackup { ProgressView("Обработка ключей…") }
+            if let info = viewModel.state.infoMessage {
+                Text(info).font(.footnote)
             }
         }
     }
@@ -223,4 +353,14 @@ struct SettingsView: View {
         }
         .presentationDetents([.medium])
     }
+}
+
+private struct ExportShareSheet: UIViewControllerRepresentable {
+    let fileURL: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

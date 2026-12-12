@@ -8,25 +8,26 @@ final class SyncStateStore: @unchecked Sendable {
         self.defaults = defaults
     }
 
-    func lastSeq(deviceID: String) -> Int64 {
+    func lastSeq(server: String, userID: String, deviceID: String) -> Int64 {
         lock.lock()
         defer { lock.unlock() }
-        return Int64(defaults.integer(forKey: key(deviceID: deviceID)))
+        return Int64(defaults.integer(forKey: key(server: server, userID: userID, deviceID: deviceID)))
     }
 
-    func setLastSeq(_ seq: Int64, deviceID: String) {
+    func setLastSeq(_ seq: Int64, server: String, userID: String, deviceID: String) throws {
         lock.lock()
-        defaults.set(Int(seq), forKey: key(deviceID: deviceID))
+        defer { lock.unlock() }
+        defaults.set(NSNumber(value: seq), forKey: key(server: server, userID: userID, deviceID: deviceID))
+        guard defaults.synchronize() else { throw AppError.operationFailed("Не удалось сохранить позицию синхронизации.") }
+    }
+
+    func clear(server: String, userID: String, deviceID: String) {
+        lock.lock()
+        defaults.removeObject(forKey: key(server: server, userID: userID, deviceID: deviceID))
         lock.unlock()
     }
 
-    func clear(deviceID: String) {
-        lock.lock()
-        defaults.removeObject(forKey: key(deviceID: deviceID))
-        lock.unlock()
-    }
-
-    private func key(deviceID: String) -> String {
-        "amini.sync.last_seq.\(deviceID)"
+    private func key(server: String, userID: String, deviceID: String) -> String {
+        "amini.sync.v2.\(server)|\(userID)|\(deviceID)"
     }
 }

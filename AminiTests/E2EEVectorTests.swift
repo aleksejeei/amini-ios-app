@@ -5,6 +5,10 @@ import XCTest
 
 private struct E2EEVectors: Decodable {
     struct Vector: Decodable {
+        struct File: Decodable {
+            let plaintext_base64: String
+            let blob_base64: String
+        }
         struct Message: Decodable {
             let sender_id: String
             let chat_id: String
@@ -18,6 +22,7 @@ private struct E2EEVectors: Decodable {
         let plaintext_utf8: String
         let aad_utf8: String
         let aes_key_base64: String
+        let file: File?
         let message: Message
     }
     struct Recipient: Decodable {
@@ -57,6 +62,25 @@ final class E2EEVectorTests: XCTestCase {
             XCTAssertEqual(keyData.count, 32)
             let opened = try MessageCrypto.open(dataBase64: vector.message.data, ivBase64: vector.message.iv, keyData: keyData, context: context)
             XCTAssertEqual(String(decoding: opened, as: UTF8.self), vector.plaintext_utf8, vector.name)
+            if let file = vector.file {
+                guard case .file(let descriptor) = ClientMessagePayload.decode(opened, type: "file") else {
+                    XCTFail("File description did not decode")
+                    continue
+                }
+                let attachment = FileAttachment(fileID: descriptor.fileID, name: descriptor.name, mime: descriptor.mime,
+                                                size: descriptor.size, fileKeyBase64: descriptor.keyBase64,
+                                                fileIVBase64: descriptor.ivBase64)
+                let blob = try XCTUnwrap(Data(base64Encoded: file.blob_base64))
+                let expected = try XCTUnwrap(Data(base64Encoded: file.plaintext_base64))
+                XCTAssertEqual(try FileCrypto.open(blob, keyBase64: attachment.fileKeyBase64,
+                                                   ivBase64: attachment.fileIVBase64, expectedSize: attachment.size,
+                                                   context: context), expected)
+                var corrupted = blob
+                corrupted[corrupted.count - 1] ^= 1
+                XCTAssertThrowsError(try FileCrypto.open(corrupted, keyBase64: attachment.fileKeyBase64,
+                                                         ivBase64: attachment.fileIVBase64, expectedSize: attachment.size,
+                                                         context: context))
+            }
 
             let nonce = try AES.GCM.Nonce(data: XCTUnwrap(Data(base64Encoded: vector.message.iv)))
             let sealed = try MessageCrypto.seal(opened, key: SymmetricKey(data: keyData), nonce: nonce, context: context)

@@ -2,15 +2,24 @@ import Foundation
 
 actor LocalChatStore {
     private let fileManager: FileManager
-    private let fileURL: URL
+    private var fileURL: URL
+    private let accountsDirectory: URL
 
     init(fileManager: FileManager = .default) {
         self.fileManager = fileManager
         let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fileManager.temporaryDirectory
         let directory = base.appendingPathComponent("Amini", isDirectory: true)
+        accountsDirectory = directory.appendingPathComponent("Accounts", isDirectory: true)
         try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         try? fileManager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: directory.path)
+        fileURL = directory.appendingPathComponent("chats.json")
+    }
+
+    func activate(_ scope: StorageScope) throws {
+        let directory = accountsDirectory.appendingPathComponent(scope.directoryName, isDirectory: true)
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try fileManager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: directory.path)
         fileURL = directory.appendingPathComponent("chats.json")
     }
 
@@ -24,11 +33,15 @@ actor LocalChatStore {
 
     func save(_ chats: [Chat]) {
         do {
-            let data = try JSONEncoder.amini.encode(sort(chats))
-            try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
+            try saveDurably(chats)
         } catch {
             AppLogger.persistenceError("Chat cache write failed")
         }
+    }
+
+    func saveDurably(_ chats: [Chat]) throws {
+        let data = try JSONEncoder.amini.encode(sort(chats))
+        try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
     }
 
     func clear() {

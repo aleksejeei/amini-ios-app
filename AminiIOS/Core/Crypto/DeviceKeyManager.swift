@@ -100,11 +100,52 @@ final class DeviceKeyManager: @unchecked Sendable {
         _ = SecItemDelete(query as CFDictionary)
     }
 
+    func exportPrivateKeyPKCS8(deviceID: String) throws -> Data {
+        guard let key = try privateKey(deviceID: deviceID) else { throw DeviceKeyError.keyNotFound }
+        var error: Unmanaged<CFError>?
+        guard let pkcs1 = SecKeyCopyExternalRepresentation(key, &error) as Data? else {
+            throw DeviceKeyError.operationFailed("Закрытый ключ этого устройства не экспортируется для резервной копии.")
+        }
+        return RSAPKCS8Codec.wrap(pkcs1)
+    }
+
+    func importTemporaryPKCS8(_ pkcs8: Data, expectedFingerprint: String) throws -> SecKey {
+        let pkcs1 = try RSAPKCS8Codec.unwrap(pkcs8)
+        let attributes: [String: Any] = [
+            kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
+            kSecAttrKeyClass as String: kSecAttrKeyClassPrivate
+        ]
+        var error: Unmanaged<CFError>?
+        guard let privateKey = SecKeyCreateWithData(pkcs1 as CFData, attributes as CFDictionary, &error),
+              let publicKey = SecKeyCopyPublicKey(privateKey),
+              [256, 384].contains(SecKeyGetBlockSize(privateKey)),
+              let publicPKCS1 = SecKeyCopyExternalRepresentation(publicKey, &error) as Data? else {
+            throw MessageCryptoError.invalidKey
+        }
+        let spki = RSASPkiCodec.wrapPKCS1PublicKey(publicPKCS1)
+        try RSASPkiCodec.validatePublicKey(spki)
+        guard try Self.fingerprint(spki.base64EncodedString()) == expectedFingerprint else {
+            throw MessageCryptoError.invalidKey
+        }
+        return privateKey
+    }
+
+    static func unwrapTemporaryKey(_ base64: String, with key: SecKey) throws -> Data {
+        guard let bytes = Data(base64Encoded: base64), bytes.count == SecKeyGetBlockSize(key) else {
+            throw MessageCryptoError.invalidKey
+        }
+        var error: Unmanaged<CFError>?
+        guard let result = SecKeyCreateDecryptedData(key, .rsaEncryptionOAEPSHA256, bytes as CFData, &error) as Data?,
+              result.count == 32 else { throw MessageCryptoError.invalidKey }
+        return result
+    }
+
     private func generateKeyPair(deviceID: String) throws {
         let privateAttributes: [String: Any] = [
             kSecAttrIsPermanent as String: true,
             kSecAttrApplicationTag as String: applicationTag(deviceID: deviceID),
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecAttrIsExtractable as String: true
         ]
         let attributes: [String: Any] = [
             kSecAttrKeyType as String: kSecAttrKeyTypeRSA,

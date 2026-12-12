@@ -47,8 +47,23 @@ final class CachedProfileStore: @unchecked Sendable {
         guard try keychain.readData(forKey: key) == data else { throw AppError.deviceKeyUnavailable }
     }
 
+    private func trustKey(userID: String, deviceID: String) -> String {
+        "trusted.\(server)|\(userID.lowercased())|\(deviceID.lowercased())"
+    }
+
     func trust(fingerprint: String, userID: String, deviceID: String) throws {
-        try keychain.pin(Data(fingerprint.utf8), forKey: "trusted.\(server)|\(userID)|\(deviceID)")
+        try keychain.pin(Data(fingerprint.utf8), forKey: trustKey(userID: userID, deviceID: deviceID))
+    }
+
+    func trustedFingerprint(userID: String, deviceID: String) -> String? {
+        keychain.string(forKey: trustKey(userID: userID, deviceID: deviceID))
+    }
+
+    func replaceTrustedFingerprint(_ fingerprint: String, userID: String, deviceID: String) throws {
+        let key = trustKey(userID: userID, deviceID: deviceID)
+        let data = Data(fingerprint.utf8)
+        keychain.setData(data, forKey: key)
+        guard try keychain.readData(forKey: key) == data else { throw AppError.deviceKeyUnavailable }
     }
 
     func saveUser(_ user: User) {
@@ -80,6 +95,7 @@ final class CachedProfileStore: @unchecked Sendable {
 
     func clearSessionMetadata() {
         keychain.removeValue(forKey: userKey)
+        keychain.removeValue(forKey: deviceKey)
     }
 
     func clearDeviceMetadata(username: String) {

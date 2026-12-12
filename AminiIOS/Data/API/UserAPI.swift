@@ -8,6 +8,10 @@ final class UserAPI: @unchecked Sendable {
     }
 
     func searchUsers(query: String, limit: Int = 20, cursor: String? = nil) async throws -> UserSearchResponseDTO {
+        guard (1...50).contains(limit), query.count <= 50,
+              query.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }) else {
+            throw AppError.invalidResponse
+        }
         var items = [
             URLQueryItem(name: "q", value: query),
             URLQueryItem(name: "limit", value: String(limit))
@@ -31,7 +35,7 @@ final class UserAPI: @unchecked Sendable {
     }
 
     func renameDevice(deviceID: String, name: String) async throws {
-        try await http.patchVoid("/devices/\(deviceID)", body: RenameDeviceRequestDTO(name: name))
+        let _: DeviceDTO = try await http.patch("/devices/\(deviceID)", body: RenameDeviceRequestDTO(name: name))
     }
 
     func revokeDevice(deviceID: String) async throws {

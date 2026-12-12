@@ -17,11 +17,13 @@ enum RealtimeServiceEvent: Sendable {
 
 actor RealtimeService {
     typealias TokenProvider = @Sendable () async throws -> String
+    typealias IdentityProvider = @Sendable () async -> (userID: String, deviceID: String)?
 
     nonisolated let bus = AsyncEventBus<RealtimeServiceEvent>()
     private let baseURLProvider: @Sendable () -> URL
     private let accessTokenProvider: TokenProvider
     private let refreshedTokenProvider: TokenProvider
+    private let identityProvider: IdentityProvider
     private let session: URLSession
 
     private var webSocketTask: URLSessionWebSocketTask?
@@ -32,15 +34,23 @@ actor RealtimeService {
     private var reconnectAttempt = 0
     private var isConnected = false
     private var pendingPongIDs = Set<String>()
+    private var authID: String?
+    private var reauthID: String?
+    private var authTimeoutTask: Task<Void, Never>?
+    private var rateLimitedUntil: Date?
+    private var consecutiveAuthCloseCount = 0
+    var authenticationFailureHandler: (@Sendable () async -> Void)?
 
     init(
         baseURLProvider: @escaping @Sendable () -> URL,
         accessTokenProvider: @escaping TokenProvider,
-        refreshedTokenProvider: @escaping TokenProvider
+        refreshedTokenProvider: @escaping TokenProvider,
+        identityProvider: @escaping IdentityProvider
     ) {
         self.baseURLProvider = baseURLProvider
         self.accessTokenProvider = accessTokenProvider
         self.refreshedTokenProvider = refreshedTokenProvider
+        self.identityProvider = identityProvider
         let configuration = URLSessionConfiguration.default
         #if !os(Linux)
         configuration.waitsForConnectivity = true
@@ -53,16 +63,26 @@ actor RealtimeService {
         bus.stream()
     }
 
+    func setAuthenticationFailureHandler(_ handler: @escaping @Sendable () async -> Void) {
+        authenticationFailureHandler = handler
+    }
+
     func start() {
         guard !shouldRun else { return }
         shouldRun = true
         reconnectAttempt = 0
-        Task { await connect() }
+        Task { [weak self] in await self?.connect() }
     }
 
     func stop() {
         shouldRun = false
         isConnected = false
+        authID = nil
+        reauthID = nil
+        authTimeoutTask?.cancel()
+        authTimeoutTask = nil
+        rateLimitedUntil = nil
+        consecutiveAuthCloseCount = 0
         reconnectTask?.cancel()
         reconnectTask = nil
         receiveTask?.cancel()
@@ -75,7 +95,10 @@ actor RealtimeService {
 
     @discardableResult
     func send<Payload: Encodable>(type: String, payload: Payload, id: String = UUID().uuidString.lowercased()) async throws -> String {
-        guard shouldRun, let webSocketTask else { throw AppError.offline }
+        guard shouldRun, let webSocketTask,
+              type == "auth" || isConnected else {
+            throw AppError.offline
+        }
         let payloadData = try JSONEncoder.amini.encode(payload)
         let payloadObject = try JSONSerialization.jsonObject(with: payloadData)
         let object: [String: Any] = [
@@ -96,12 +119,18 @@ actor RealtimeService {
         receiveTask?.cancel()
         pingTask?.cancel()
         pingTask = nil
+        authTimeoutTask?.cancel()
+        authTimeoutTask = nil
         pendingPongIDs.removeAll()
+        authID = nil
+        reauthID = nil
+        isConnected = false
         webSocketTask?.cancel(with: .goingAway, reason: nil)
         webSocketTask = nil
 
         do {
             let token = try await accessTokenProvider()
+            guard shouldRun else { return }
             guard let url = ServerConfigurationStore.webSocketURL(for: baseURLProvider()) else {
                 throw AppError.invalidServerURL
             }
@@ -110,13 +139,29 @@ actor RealtimeService {
             let task = session.webSocketTask(with: request)
             webSocketTask = task
             task.resume()
-            _ = try await send(type: "auth", payload: WSAuthPayloadDTO(token: token))
             startReceiveLoop(task)
-            startPingLoop(task)
+            let id = UUID().uuidString.lowercased()
+            authID = id
+            _ = try await send(type: "auth", payload: WSAuthPayloadDTO(token: token), id: id)
+            scheduleAuthTimeout(for: task, id: id)
         } catch {
             AppLogger.realtimeError("WebSocket connect failed: \(error.localizedDescription)")
             handleConnectionLoss(error.localizedDescription)
         }
+    }
+
+    private func scheduleAuthTimeout(for task: URLSessionWebSocketTask, id: String) {
+        authTimeoutTask?.cancel()
+        authTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.failUnansweredAuth(task: task, id: id)
+        }
+    }
+
+    private func failUnansweredAuth(task: URLSessionWebSocketTask, id: String) {
+        guard webSocketTask === task, authID == id || reauthID == id else { return }
+        handleConnectionLoss("WebSocket authentication timed out", task: task)
     }
 
     private func startPingLoop(_ task: URLSessionWebSocketTask) {
@@ -167,17 +212,44 @@ actor RealtimeService {
             do {
                 while !Task.isCancelled {
                     let message = try await task.receive()
-                    await self.handleSocketMessage(message)
+                    await self.handleSocketMessage(message, from: task)
                 }
             } catch {
                 if !Task.isCancelled {
-                    await self.handleConnectionLoss(error.localizedDescription)
+                    let closeCode = task.closeCode.rawValue
+                    await self.handleSocketClose(task: task, code: closeCode, reason: error.localizedDescription)
                 }
             }
         }
     }
 
-    private func handleSocketMessage(_ message: URLSessionWebSocketTask.Message) {
+    private func handleSocketClose(task: URLSessionWebSocketTask, code: Int, reason: String) {
+        guard webSocketTask === task else { return }
+        if code == 4403 {
+            stop()
+            bus.yield(.disconnected(reason))
+            let handler = authenticationFailureHandler
+            Task { await handler?() }
+        } else if code == 4401 {
+            consecutiveAuthCloseCount += 1
+            if consecutiveAuthCloseCount >= 2 {
+                stop()
+                bus.yield(.disconnected(reason))
+                let handler = authenticationFailureHandler
+                Task { await handler?() }
+            } else {
+                handleConnectionLoss(reason, task: task)
+            }
+        } else {
+            if code == 4429 {
+                rateLimitedUntil = Date().addingTimeInterval(60)
+            }
+            handleConnectionLoss(reason, task: task)
+        }
+    }
+
+    private func handleSocketMessage(_ message: URLSessionWebSocketTask.Message, from task: URLSessionWebSocketTask) async {
+        guard webSocketTask === task else { return }
         let data: Data?
         switch message {
         case .string(let string):
@@ -199,18 +271,46 @@ actor RealtimeService {
             let payload = JSONValue.fromJSONObject(object["payload"] ?? [String: Any]())
             let envelope = WebSocketEnvelope(type: type, id: id, payload: payload)
 
-            if type == "auth_ok", let auth = try? payload.decode(WSAuthOKPayloadDTO.self) {
+            if type == "auth_ok" {
+                let wasInitialAuthentication = authID == id
+                guard wasInitialAuthentication || reauthID == id else {
+                    handleConnectionLoss("Unexpected WebSocket auth response", task: task)
+                    return
+                }
+                guard let auth = try? payload.decode(WSAuthOKPayloadDTO.self) else {
+                    handleConnectionLoss("Malformed WebSocket auth response", task: task)
+                    return
+                }
+                guard let identity = await identityProvider(),
+                      auth.user_id.lowercased() == identity.userID.lowercased(),
+                      auth.device_id.lowercased() == identity.deviceID.lowercased() else {
+                    handleSocketClose(task: task, code: 4401, reason: "WebSocket identity mismatch")
+                    return
+                }
+                authTimeoutTask?.cancel()
+                authTimeoutTask = nil
+                authID = nil
+                reauthID = nil
                 reconnectAttempt = 0
+                rateLimitedUntil = nil
+                consecutiveAuthCloseCount = 0
                 isConnected = true
-                bus.yield(.connected(auth))
+                if wasInitialAuthentication {
+                    startPingLoop(task)
+                    bus.yield(.connected(auth))
+                }
             }
 
+            if type == "error", id == authID || id == reauthID {
+                handleSocketClose(task: task, code: 4401, reason: "WebSocket authentication rejected")
+                return
+            }
             if type == "pong" {
                 pendingPongIDs.remove(id)
             }
 
             if type == "token_expiring" {
-                Task { await refreshAndReauthenticate() }
+                Task { [weak self] in await self?.refreshAndReauthenticate(task: task) }
             }
 
             bus.yield(.envelope(envelope))
@@ -219,18 +319,29 @@ actor RealtimeService {
         }
     }
 
-    private func refreshAndReauthenticate() async {
+    private func refreshAndReauthenticate(task: URLSessionWebSocketTask) async {
+        guard webSocketTask === task, isConnected, reauthID == nil else { return }
         do {
             let token = try await refreshedTokenProvider()
-            _ = try await send(type: "reauth", payload: WSAuthPayloadDTO(token: token))
+            guard webSocketTask === task, isConnected, reauthID == nil else { return }
+            let id = UUID().uuidString.lowercased()
+            reauthID = id
+            _ = try await send(type: "reauth", payload: WSAuthPayloadDTO(token: token), id: id)
+            scheduleAuthTimeout(for: task, id: id)
         } catch {
             AppLogger.realtimeError("Reauth failed: \(error.localizedDescription)")
+            handleConnectionLoss("Reauth failed", task: task)
         }
     }
 
-    private func handleConnectionLoss(_ reason: String?) {
+    private func handleConnectionLoss(_ reason: String?, task: URLSessionWebSocketTask? = nil) {
+        if let task, webSocketTask !== task { return }
         let wasConnected = isConnected
         isConnected = false
+        authID = nil
+        reauthID = nil
+        authTimeoutTask?.cancel()
+        authTimeoutTask = nil
         pendingPongIDs.removeAll()
         pingTask?.cancel()
         pingTask = nil
@@ -250,7 +361,7 @@ actor RealtimeService {
         let exponent = min(reconnectAttempt - 1, 5)
         let baseDelay = pow(2.0, Double(exponent))
         let jitter = Double.random(in: 0...0.4)
-        let delay = min(30.0, baseDelay + jitter)
+        let delay = max(min(30.0, baseDelay + jitter), rateLimitedUntil?.timeIntervalSinceNow ?? 0)
         reconnectTask = Task { [weak self] in
             do {
                 try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))

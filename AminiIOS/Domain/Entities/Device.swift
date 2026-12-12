@@ -9,9 +9,3 @@ struct Device: Identifiable, Codable, Hashable, Sendable {
 
     var isRevoked: Bool { revokedAt != nil }
 }
-
-struct DevicePublicKey: Hashable, Sendable {
-    let deviceID: String
-    let publicKeySPKIBase64: String
-    let fingerprint: String?
-}

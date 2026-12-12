@@ -2,54 +2,25 @@ import Foundation
 
 struct ChatDTO: Decodable {
     let chatID: String
-    let type: String?
+    let type: String
     let title: String?
-    let peerUserID: String?
-    let createdByID: String?
-    let createdAt: Int64?
+    let createdByID: String
+    let createdAt: Int64
     let unreadCount: Int
     let notificationsMuted: Bool
-    let lastMessageAt: Int64?
-    let lastMessagePreview: String?
 
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: AnyCodingKey.self)
-        guard let id = container.firstString(["chat_id", "id"]) else {
-            throw DecodingError.keyNotFound(
-                AnyCodingKey(stringValue: "chat_id"),
-                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Chat id is missing")
-            )
-        }
-        chatID = id
-        type = container.firstString(["type", "kind", "chat_type"])
-        title = container.firstString(["title", "name", "username", "display_name"])
-        peerUserID = container.firstString(["peer_user_id", "other_user_id", "user_id", "recipient_id"])
-        createdByID = container.firstString(["created_by", "creator_id"])
-        createdAt = container.firstInt64(["created_at"])
-        unreadCount = container.firstInt(["unread_count"]) ?? 0
-        notificationsMuted = container.firstBool(["notifications_muted", "muted"]) ?? false
-        lastMessageAt = container.firstInt64(["last_message_at", "updated_at"])
-        lastMessagePreview = container.firstString(["last_message_preview", "preview"])
+    enum CodingKeys: String, CodingKey {
+        case chatID = "id"
+        case type, title
+        case createdByID = "created_by"
+        case createdAt = "created_at"
+        case unreadCount = "unread_count"
+        case notificationsMuted = "notifications_muted"
     }
 }
 
 struct ChatListResponseDTO: Decodable {
     let items: [ChatDTO]
-
-    init(from decoder: Decoder) throws {
-        if let array = try? decoder.singleValueContainer().decode([ChatDTO].self) {
-            items = array
-            return
-        }
-        let container = try decoder.container(keyedBy: AnyCodingKey.self)
-        if let value = try? container.decode([ChatDTO].self, forKey: AnyCodingKey(stringValue: "items")) {
-            items = value
-        } else if let value = try? container.decode([ChatDTO].self, forKey: AnyCodingKey(stringValue: "chats")) {
-            items = value
-        } else {
-            items = []
-        }
-    }
 }
 
 struct CreateGroupRequestDTO: Encodable {
@@ -62,31 +33,42 @@ struct CreateGroupResponseDTO: Decodable {
 }
 
 struct GroupDTO: Decodable {
-    private struct Member: Decodable {
+    struct Member: Decodable {
         let user_id: String
+        let role: String
+        let joined_at: Int64
+        let visible_from_seq: Int64
+        let last_read_seq: Int64
+        let notifications_muted: Bool
     }
 
     let chatID: String
     let type: String
     let name: String?
-    let memberIDs: [String]
+    let createdByID: String
+    let createdAt: Int64
+    let members: [Member]
+    var memberIDs: [String] { members.map(\.user_id) }
 
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: AnyCodingKey.self)
-        guard let id = container.firstString(["chat_id", "id"]) else {
-            throw DecodingError.keyNotFound(
-                AnyCodingKey(stringValue: "chat_id"),
-                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Group chat id is missing")
-            )
-        }
-        chatID = id
-        name = container.firstString(["name", "title"])
-
-        type = try container.decode(String.self, forKey: AnyCodingKey(stringValue: "type"))
-        memberIDs = try container.decode([Member].self, forKey: AnyCodingKey(stringValue: "members")).map(\.user_id)
+    enum CodingKeys: String, CodingKey {
+        case chatID = "id"
+        case type
+        case name = "title"
+        case createdByID = "created_by"
+        case createdAt = "created_at"
+        case members
     }
 }
 
 struct MuteNotificationsRequestDTO: Encodable {
     let muted: Bool
+}
+
+struct AddGroupMemberRequestDTO: Encodable {
+    let user_id: String
+    let role: String
+}
+
+struct ChangeGroupRoleRequestDTO: Encodable {
+    let role: String
 }

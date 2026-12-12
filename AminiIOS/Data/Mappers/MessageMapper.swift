@@ -15,7 +15,8 @@ enum MessageMapper {
             status: status(dto.status, isOutgoing: dto.senderID == currentUserID),
             isOutgoing: dto.senderID == currentUserID,
             recipientID: nil,
-            errorMessage: nil
+            errorMessage: nil,
+            senderDeviceID: dto.senderDeviceID
         )
     }
 
