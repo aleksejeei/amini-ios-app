@@ -37,21 +37,23 @@ struct ConversationView: View {
         }
         .navigationTitle(viewModel.state.title)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(true)
+        .navigationBarBackButtonHidden(LiquidGlassRuntime.usesCustomLiquidGlass)
         .liquidGlassNavigationBar()
         .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
-                Button {
-                    if let onBack {
-                        onBack()
-                    } else {
-                        dismiss()
+            if LiquidGlassRuntime.usesCustomLiquidGlass {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        if let onBack {
+                            onBack()
+                        } else {
+                            dismiss()
+                        }
+                    } label: {
+                        Image(systemName: "chevron.left")
                     }
-                } label: {
-                    Image(systemName: "chevron.left")
+                    .liquidGlassToolbarButton(circular: true)
+                    .accessibilityLabel("Назад")
                 }
-                .liquidGlassToolbarButton(circular: true)
-                .accessibilityLabel("Назад")
             }
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {

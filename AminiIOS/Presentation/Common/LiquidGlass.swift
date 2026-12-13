@@ -2,6 +2,20 @@ import Foundation
 import SwiftUI
 import UIKit
 
+enum LiquidGlassRuntime {
+    static var usesSystemLiquidGlass: Bool {
+        #if compiler(>=6.2)
+        return ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
+        #else
+        return false
+        #endif
+    }
+
+    static var usesCustomLiquidGlass: Bool {
+        !usesSystemLiquidGlass
+    }
+}
+
 struct LiquidGlassBackground: View {
     var cornerRadius: CGFloat
     var material: Material = .ultraThinMaterial
@@ -74,6 +88,33 @@ struct LiquidGlassBackground: View {
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
+    }
+}
+
+private struct LiquidGlassSelectionBackground: View {
+    var cornerRadius: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    }
+
+    var body: some View {
+        shape
+            .fill(colorScheme == .dark ? Color.black.opacity(0.44) : Color.white.opacity(0.64))
+            .overlay {
+                shape.strokeBorder(
+                    Color.white.opacity(colorScheme == .dark ? 0.10 : 0.34),
+                    lineWidth: 1
+                )
+            }
+            .shadow(
+                color: Color.black.opacity(colorScheme == .dark ? 0.20 : 0.06),
+                radius: 5,
+                x: 0,
+                y: 2
+            )
     }
 }
 
@@ -178,23 +219,14 @@ struct LiquidGlassTabBar<Item: Hashable>: View {
                             .minimumScaleFactor(0.75)
                     }
                     .foregroundStyle(selection == item ? Color.accentColor : Color.primary)
-                    .frame(width: 88)
                     .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity)
                     .background {
                         if selection == item {
-                            LiquidGlassBackground(
-                                cornerRadius: 26,
-                                material: .thinMaterial,
-                                shadowOpacity: colorScheme == .dark ? 0.12 : 0.05,
-                                shadowRadius: 6,
-                                shadowY: 2,
-                                darkOverlayOpacity: 0.34
-                            )
-                            .padding(-2)
-                            .matchedGeometryEffect(id: "activeTab", in: activeTabNamespace)
+                            LiquidGlassSelectionBackground(cornerRadius: 26)
+                                .matchedGeometryEffect(id: "activeTab", in: activeTabNamespace)
                         }
                     }
-                    .frame(maxWidth: .infinity)
                 }
                 .frame(maxWidth: .infinity)
                 .buttonStyle(LiquidGlassTabItemButtonStyle())
@@ -203,30 +235,120 @@ struct LiquidGlassTabBar<Item: Hashable>: View {
             }
         }
         .padding(5)
-        .background {
+        .liquidGlassSurface(
+            cornerRadius: 28,
+            material: .ultraThinMaterial,
+            shadowOpacity: colorScheme == .dark ? 0.20 : 0.08,
+            shadowRadius: 12,
+            shadowY: 4,
+            interactive: true
+        )
+    }
+}
+
+private struct LiquidGlassSurfaceModifier: ViewModifier {
+    var cornerRadius: CGFloat
+    var material: Material
+    var shadowOpacity: Double
+    var shadowRadius: CGFloat
+    var shadowY: CGFloat
+    var interactive: Bool
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), !reduceTransparency {
+            content.glassEffect(nativeGlass, in: shape)
+        } else {
+            fallback(content)
+        }
+        #else
+        fallback(content)
+        #endif
+    }
+
+    #if compiler(>=6.2)
+    @available(iOS 26.0, *)
+    private var nativeGlass: Glass {
+        var glass = Glass.regular
+        if interactive {
+            glass = glass.interactive()
+        }
+        return glass
+    }
+    #endif
+
+    private func fallback(_ content: Content) -> some View {
+        content.background {
             LiquidGlassBackground(
-                cornerRadius: 28,
-                material: .ultraThinMaterial,
-                shadowOpacity: colorScheme == .dark ? 0.20 : 0.08,
-                shadowRadius: 12,
-                shadowY: 4
+                cornerRadius: cornerRadius,
+                material: material,
+                shadowOpacity: shadowOpacity,
+                shadowRadius: shadowRadius,
+                shadowY: shadowY
             )
         }
     }
 }
 
 extension View {
-    func liquidGlassNavigationBar() -> some View {
-        toolbarBackground(.hidden, for: .navigationBar)
+    func liquidGlassSurface(
+        cornerRadius: CGFloat,
+        material: Material = .ultraThinMaterial,
+        shadowOpacity: Double = 0.16,
+        shadowRadius: CGFloat = 18,
+        shadowY: CGFloat = 8,
+        interactive: Bool = false
+    ) -> some View {
+        modifier(
+            LiquidGlassSurfaceModifier(
+                cornerRadius: cornerRadius,
+                material: material,
+                shadowOpacity: shadowOpacity,
+                shadowRadius: shadowRadius,
+                shadowY: shadowY,
+                interactive: interactive
+            )
+        )
     }
 
+    @ViewBuilder
+    func liquidGlassNavigationBar() -> some View {
+        if LiquidGlassRuntime.usesCustomLiquidGlass {
+            toolbarBackground(.hidden, for: .navigationBar)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
     func liquidGlassToolbarButton(circular: Bool = false, prominent: Bool = false) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            if prominent {
+                buttonStyle(.glassProminent)
+            } else {
+                self
+            }
+        } else {
+            buttonStyle(LiquidGlassButtonStyle(circular: circular, prominent: prominent))
+        }
+        #else
         buttonStyle(LiquidGlassButtonStyle(circular: circular, prominent: prominent))
+        #endif
     }
 }
 
 enum LiquidGlassAppearance {
     static func configure() {
+        guard LiquidGlassRuntime.usesCustomLiquidGlass else { return }
+
         let appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
         appearance.backgroundEffect = nil
