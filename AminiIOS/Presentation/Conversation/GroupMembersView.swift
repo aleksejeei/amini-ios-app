@@ -163,7 +163,7 @@ struct GroupMembersView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Готово") { dismiss() }
-                        .buttonStyle(LiquidGlassButtonStyle())
+                        .liquidGlassToolbarButton()
                 }
             }
             .task { model.load() }

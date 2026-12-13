@@ -2,6 +2,16 @@ import Foundation
 import SwiftUI
 import UIKit
 
+enum LiquidGlassRuntime {
+    static var usesSystemLiquidGlass: Bool {
+        ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
+    }
+
+    static var usesCustomLiquidGlass: Bool {
+        !usesSystemLiquidGlass
+    }
+}
+
 struct LiquidGlassBackground: View {
     var cornerRadius: CGFloat
     var material: Material = .ultraThinMaterial
@@ -37,10 +47,10 @@ struct LiquidGlassBackground: View {
         if colorScheme == .dark {
             return LinearGradient(
                 colors: [
-                    Color.white.opacity(0.22),
-                    Color.white.opacity(0.07),
-                    Color.accentColor.opacity(0.06),
-                    Color.black.opacity(0.16)
+                    Color.white.opacity(0.18),
+                    Color.white.opacity(0.06),
+                    Color.accentColor.opacity(0.05),
+                    Color.black.opacity(0.12)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -48,10 +58,10 @@ struct LiquidGlassBackground: View {
         }
         return LinearGradient(
             colors: [
-                Color.white.opacity(0.48),
-                Color.white.opacity(0.16),
-                Color.accentColor.opacity(0.05),
-                Color.black.opacity(0.05)
+                Color.white.opacity(0.36),
+                Color.white.opacity(0.12),
+                Color.accentColor.opacity(0.04),
+                Color.black.opacity(0.04)
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
@@ -61,9 +71,9 @@ struct LiquidGlassBackground: View {
     private var strokeGradient: LinearGradient {
         LinearGradient(
             colors: [
-                Color.white.opacity(colorScheme == .dark ? 0.52 : 0.82),
-                Color.white.opacity(colorScheme == .dark ? 0.16 : 0.34),
-                Color.black.opacity(colorScheme == .dark ? 0.28 : 0.10)
+                Color.white.opacity(colorScheme == .dark ? 0.44 : 0.70),
+                Color.white.opacity(colorScheme == .dark ? 0.14 : 0.28),
+                Color.black.opacity(colorScheme == .dark ? 0.22 : 0.08)
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
@@ -79,16 +89,16 @@ struct LiquidGlassButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(circular ? Font.body.weight(.semibold) : Font.subheadline.weight(.medium))
-            .padding(.horizontal, circular ? 0 : 12)
-            .frame(width: circular ? 38 : nil, height: 38)
+            .padding(.horizontal, circular ? 0 : 10)
+            .frame(width: circular ? 34 : nil, height: 34)
             .foregroundStyle(Color.accentColor)
             .background {
                 LiquidGlassBackground(
-                    cornerRadius: 19,
+                    cornerRadius: 17,
                     material: .ultraThinMaterial,
-                    shadowOpacity: 0.07,
-                    shadowRadius: 7,
-                    shadowY: 3
+                    shadowOpacity: 0.05,
+                    shadowRadius: 5,
+                    shadowY: 2
                 )
             }
             .scaleEffect(configuration.isPressed ? 0.94 : 1)
@@ -144,16 +154,16 @@ struct LiquidGlassTabBar<Item: Hashable>: View {
                             .minimumScaleFactor(0.75)
                     }
                     .foregroundStyle(selection == item ? Color.accentColor : Color.primary.opacity(0.74))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
+                    .frame(width: 84)
+                    .padding(.vertical, 7)
                     .background {
                         if selection == item {
                             LiquidGlassBackground(
                                 cornerRadius: 27,
                                 material: .thinMaterial,
-                                shadowOpacity: colorScheme == .dark ? 0.18 : 0.09,
-                                shadowRadius: 8,
-                                shadowY: 3
+                                shadowOpacity: colorScheme == .dark ? 0.14 : 0.06,
+                                shadowRadius: 6,
+                                shadowY: 2
                             )
                             .padding(-4)
                             .matchedGeometryEffect(id: "activeTab", in: activeTabNamespace)
@@ -170,23 +180,39 @@ struct LiquidGlassTabBar<Item: Hashable>: View {
             LiquidGlassBackground(
                 cornerRadius: 33,
                 material: .ultraThinMaterial,
-                shadowOpacity: colorScheme == .dark ? 0.28 : 0.15,
-                shadowRadius: 22,
-                shadowY: 9
+                shadowOpacity: colorScheme == .dark ? 0.22 : 0.10,
+                shadowRadius: 16,
+                shadowY: 6
             )
         }
     }
 }
 
 extension View {
+    @ViewBuilder
     func liquidGlassNavigationBar() -> some View {
-        toolbarBackground(.ultraThinMaterial, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
+        if LiquidGlassRuntime.usesCustomLiquidGlass {
+            toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func liquidGlassToolbarButton(circular: Bool = false) -> some View {
+        if LiquidGlassRuntime.usesCustomLiquidGlass {
+            buttonStyle(LiquidGlassButtonStyle(circular: circular))
+        } else {
+            self
+        }
     }
 }
 
 enum LiquidGlassAppearance {
     static func configure() {
+        guard LiquidGlassRuntime.usesCustomLiquidGlass else { return }
+
         let appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
         appearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)

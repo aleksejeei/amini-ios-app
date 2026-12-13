@@ -71,6 +71,32 @@ private struct MainTabView: View {
     }
 
     var body: some View {
+        if LiquidGlassRuntime.usesSystemLiquidGlass {
+            systemTabView
+        } else {
+            customTabView
+        }
+    }
+
+    private var systemTabView: some View {
+        TabView(selection: $selectedTab) {
+            ChatListView(viewModel: container.makeChatListViewModel(), path: $chatPath)
+                .tabItem {
+                    Label(MainTab.chats.title, systemImage: MainTab.chats.systemImage)
+                }
+                .tag(MainTab.chats)
+
+            NavigationStack {
+                SettingsView(viewModel: container.makeSettingsViewModel())
+            }
+            .tabItem {
+                Label(MainTab.settings.title, systemImage: MainTab.settings.systemImage)
+            }
+            .tag(MainTab.settings)
+        }
+    }
+
+    private var customTabView: some View {
         ZStack {
             if loadedTabs.contains(.chats) {
                 ChatListView(viewModel: container.makeChatListViewModel(), path: $chatPath)
@@ -99,8 +125,6 @@ private struct MainTabView: View {
                     title: { $0.title },
                     systemImage: { $0.systemImage }
                 )
-                .frame(maxWidth: 430)
-                .padding(.horizontal, 20)
                 .padding(.bottom, 8)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }

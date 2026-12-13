@@ -340,7 +340,7 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("Отмена") { showsPasswordSheet = false }
-                        .buttonStyle(LiquidGlassButtonStyle())
+                        .liquidGlassToolbarButton()
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
@@ -352,7 +352,7 @@ struct SettingsView: View {
                             Text("Сохранить")
                         }
                     }
-                    .buttonStyle(LiquidGlassButtonStyle())
+                    .liquidGlassToolbarButton()
                     .disabled(viewModel.state.isChangingPassword)
                 }
             }

@@ -34,7 +34,7 @@ struct ChatListView: View {
                     } label: {
                         Image(systemName: "square.and.pencil")
                     }
-                    .buttonStyle(LiquidGlassButtonStyle(circular: true))
+                    .liquidGlassToolbarButton(circular: true)
                     .accessibilityLabel("Новый чат")
                 }
             }

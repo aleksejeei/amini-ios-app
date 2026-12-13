@@ -34,17 +34,20 @@ struct ConversationView: View {
         }
         .navigationTitle(viewModel.state.title)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(true)
+        .navigationBarBackButtonHidden(LiquidGlassRuntime.usesCustomLiquidGlass)
         .liquidGlassNavigationBar()
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "chevron.left")
+            if LiquidGlassRuntime.usesCustomLiquidGlass {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .liquidGlassToolbarButton(circular: true)
+                    .accessibilityLabel("Назад")
                 }
-                .buttonStyle(LiquidGlassButtonStyle(circular: true))
-                .accessibilityLabel("Назад")
             }
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
@@ -68,7 +71,7 @@ struct ConversationView: View {
                     } label: {
                         Image(systemName: "person.2")
                     }
-                    .buttonStyle(LiquidGlassButtonStyle(circular: true))
+                    .liquidGlassToolbarButton(circular: true)
                     .accessibilityLabel("Участники")
                 }
             }
@@ -78,7 +81,7 @@ struct ConversationView: View {
                 } label: {
                     Image(systemName: "line.3.horizontal.decrease.circle")
                 }
-                .buttonStyle(LiquidGlassButtonStyle(circular: true))
+                .liquidGlassToolbarButton(circular: true)
                 .accessibilityLabel("Фильтр истории")
             }
         }
@@ -302,7 +305,7 @@ private struct HistoryFilterView: View {
                             onApply(filter)
                         }
                     }
-                    .buttonStyle(LiquidGlassButtonStyle())
+                    .liquidGlassToolbarButton()
                 }
             }
         }

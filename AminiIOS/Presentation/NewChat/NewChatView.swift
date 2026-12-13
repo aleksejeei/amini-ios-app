@@ -75,7 +75,7 @@ struct NewChatView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("Закрыть") { dismiss() }
-                        .buttonStyle(LiquidGlassButtonStyle())
+                        .liquidGlassToolbarButton()
                 }
             }
             .searchable(text: Binding(
