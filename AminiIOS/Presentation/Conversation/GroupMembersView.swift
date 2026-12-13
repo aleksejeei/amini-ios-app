@@ -159,6 +159,7 @@ struct GroupMembersView: View {
                 }
             }
             .navigationTitle("Участники группы")
+            .navigationBarTitleDisplayMode(.inline)
             .liquidGlassNavigationBar()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

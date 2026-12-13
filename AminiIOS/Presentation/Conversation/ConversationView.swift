@@ -12,8 +12,11 @@ struct ConversationView: View {
     @State private var showsFilePicker = false
     @State private var showsHistoryFilter = false
 
-    init(viewModel: ConversationViewModel) {
+    private let onBack: (() -> Void)?
+
+    init(viewModel: ConversationViewModel, onBack: (() -> Void)? = nil) {
         _viewModel = StateObject(wrappedValue: viewModel)
+        self.onBack = onBack
     }
 
     var body: some View {
@@ -34,20 +37,21 @@ struct ConversationView: View {
         }
         .navigationTitle(viewModel.state.title)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(LiquidGlassRuntime.usesCustomLiquidGlass)
+        .navigationBarBackButtonHidden(true)
         .liquidGlassNavigationBar()
-        .toolbar(.hidden, for: .tabBar)
         .toolbar {
-            if LiquidGlassRuntime.usesCustomLiquidGlass {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button {
+                    if let onBack {
+                        onBack()
+                    } else {
                         dismiss()
-                    } label: {
-                        Image(systemName: "chevron.left")
                     }
-                    .liquidGlassToolbarButton(circular: true)
-                    .accessibilityLabel("Назад")
+                } label: {
+                    Image(systemName: "chevron.left")
                 }
+                .liquidGlassToolbarButton(circular: true)
+                .accessibilityLabel("Назад")
             }
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
@@ -279,6 +283,7 @@ private struct HistoryFilterView: View {
                 Button(action: { onApply(nil) }, label: { Text("Сбросить фильтр") })
             }
             .navigationTitle("История")
+            .navigationBarTitleDisplayMode(.inline)
             .liquidGlassNavigationBar()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

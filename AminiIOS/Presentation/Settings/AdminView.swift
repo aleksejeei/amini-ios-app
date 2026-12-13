@@ -149,19 +149,18 @@ struct AdminView: View {
             }
         }
         .navigationTitle("Администрирование")
-        .navigationBarBackButtonHidden(LiquidGlassRuntime.usesCustomLiquidGlass)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
         .liquidGlassNavigationBar()
         .toolbar {
-            if LiquidGlassRuntime.usesCustomLiquidGlass {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "chevron.left")
-                    }
-                    .liquidGlassToolbarButton(circular: true)
-                    .accessibilityLabel("Назад")
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.left")
                 }
+                .liquidGlassToolbarButton(circular: true)
+                .accessibilityLabel("Назад")
             }
         }
         .confirmationDialog("Подтвердить действие для \(pendingAction?.user.username ?? "")?",

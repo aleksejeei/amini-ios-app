@@ -31,6 +31,7 @@ struct SettingsView: View {
             sessionSection
         }
         .navigationTitle("Настройки")
+        .navigationBarTitleDisplayMode(.inline)
         .liquidGlassNavigationBar()
         .task {
             viewModel.send(.load)
@@ -56,6 +57,7 @@ struct SettingsView: View {
                     .disabled(backupPassword.isEmpty || viewModel.state.isProcessingBackup)
                 }
                 .navigationTitle("Копия ключа")
+                .navigationBarTitleDisplayMode(.inline)
                 .liquidGlassNavigationBar()
             }
         }
@@ -73,6 +75,7 @@ struct SettingsView: View {
                     .disabled(recoveryPassword.isEmpty || viewModel.state.isProcessingBackup)
                 }
                 .navigationTitle("Восстановление")
+                .navigationBarTitleDisplayMode(.inline)
                 .liquidGlassNavigationBar()
             }
         }

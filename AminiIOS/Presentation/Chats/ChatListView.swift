@@ -26,6 +26,7 @@ struct ChatListView: View {
                 }
             }
             .navigationTitle("Чаты")
+            .navigationBarTitleDisplayMode(.inline)
             .liquidGlassNavigationBar()
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -34,7 +35,7 @@ struct ChatListView: View {
                     } label: {
                         Image(systemName: "square.and.pencil")
                     }
-                    .liquidGlassToolbarButton(circular: true)
+                    .liquidGlassToolbarButton(circular: true, prominent: true)
                     .accessibilityLabel("Новый чат")
                 }
             }
@@ -55,14 +56,26 @@ struct ChatListView: View {
                 )
             }
             .navigationDestination(for: User.self) { user in
-                ConversationView(viewModel: container.makeConversationViewModel(chat: nil, peer: user))
+                ConversationView(
+                    viewModel: container.makeConversationViewModel(chat: nil, peer: user),
+                    onBack: popCurrentConversation
+                )
             }
             .navigationDestination(for: Chat.self) { chat in
-                ConversationView(viewModel: container.makeConversationViewModel(chat: chat, peer: nil))
+                ConversationView(
+                    viewModel: container.makeConversationViewModel(chat: chat, peer: nil),
+                    onBack: popCurrentConversation
+                )
             }
             .task {
                 viewModel.start()
             }
+        }
+    }
+
+    private func popCurrentConversation() {
+        if !path.isEmpty {
+            path.removeLast()
         }
     }
 

@@ -71,29 +71,7 @@ private struct MainTabView: View {
     }
 
     var body: some View {
-        if LiquidGlassRuntime.usesSystemLiquidGlass {
-            systemTabView
-        } else {
-            customTabView
-        }
-    }
-
-    private var systemTabView: some View {
-        TabView(selection: $selectedTab) {
-            ChatListView(viewModel: container.makeChatListViewModel(), path: $chatPath)
-                .tabItem {
-                    Label(MainTab.chats.title, systemImage: MainTab.chats.systemImage)
-                }
-                .tag(MainTab.chats)
-
-            NavigationStack {
-                SettingsView(viewModel: container.makeSettingsViewModel())
-            }
-            .tabItem {
-                Label(MainTab.settings.title, systemImage: MainTab.settings.systemImage)
-            }
-            .tag(MainTab.settings)
-        }
+        customTabView
     }
 
     private var customTabView: some View {
@@ -125,11 +103,13 @@ private struct MainTabView: View {
                     title: { $0.title },
                     systemImage: { $0.systemImage }
                 )
+                .padding(.horizontal, 20)
+                .frame(maxWidth: 430)
                 .padding(.bottom, 8)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(.opacity)
             }
         }
-        .animation(.spring(response: 0.34, dampingFraction: 0.82), value: isTabBarVisible)
+        .animation(.easeInOut(duration: 0.18), value: isTabBarVisible)
     }
 
     private var isTabBarVisible: Bool {

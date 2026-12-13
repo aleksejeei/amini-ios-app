@@ -2,22 +2,13 @@ import Foundation
 import SwiftUI
 import UIKit
 
-enum LiquidGlassRuntime {
-    static var usesSystemLiquidGlass: Bool {
-        ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
-    }
-
-    static var usesCustomLiquidGlass: Bool {
-        !usesSystemLiquidGlass
-    }
-}
-
 struct LiquidGlassBackground: View {
     var cornerRadius: CGFloat
     var material: Material = .ultraThinMaterial
     var shadowOpacity: Double = 0.16
     var shadowRadius: CGFloat = 18
     var shadowY: CGFloat = 8
+    var darkOverlayOpacity: Double = 0
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -30,6 +21,11 @@ struct LiquidGlassBackground: View {
             .fill(material)
             .overlay {
                 shape.fill(surfaceGradient)
+            }
+            .overlay {
+                if colorScheme == .dark && darkOverlayOpacity > 0 {
+                    shape.fill(Color.black.opacity(darkOverlayOpacity))
+                }
             }
             .overlay {
                 shape.strokeBorder(strokeGradient, lineWidth: 1)
@@ -47,10 +43,10 @@ struct LiquidGlassBackground: View {
         if colorScheme == .dark {
             return LinearGradient(
                 colors: [
-                    Color.white.opacity(0.18),
-                    Color.white.opacity(0.06),
-                    Color.accentColor.opacity(0.05),
-                    Color.black.opacity(0.12)
+                    Color.white.opacity(0.12),
+                    Color.white.opacity(0.04),
+                    Color.accentColor.opacity(0.04),
+                    Color.black.opacity(0.08)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -58,10 +54,10 @@ struct LiquidGlassBackground: View {
         }
         return LinearGradient(
             colors: [
-                Color.white.opacity(0.36),
-                Color.white.opacity(0.12),
-                Color.accentColor.opacity(0.04),
-                Color.black.opacity(0.04)
+                Color.white.opacity(0.24),
+                Color.white.opacity(0.08),
+                Color.accentColor.opacity(0.03),
+                Color.black.opacity(0.03)
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
@@ -71,9 +67,9 @@ struct LiquidGlassBackground: View {
     private var strokeGradient: LinearGradient {
         LinearGradient(
             colors: [
-                Color.white.opacity(colorScheme == .dark ? 0.44 : 0.70),
-                Color.white.opacity(colorScheme == .dark ? 0.14 : 0.28),
-                Color.black.opacity(colorScheme == .dark ? 0.22 : 0.08)
+                Color.white.opacity(colorScheme == .dark ? 0.32 : 0.55),
+                Color.white.opacity(colorScheme == .dark ? 0.12 : 0.20),
+                Color.black.opacity(colorScheme == .dark ? 0.18 : 0.06)
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
@@ -83,24 +79,52 @@ struct LiquidGlassBackground: View {
 
 struct LiquidGlassButtonStyle: ButtonStyle {
     var circular = false
+    var prominent = false
 
     @Environment(\.isEnabled) private var isEnabled
+
+    private var foregroundColor: Color {
+        if prominent { return .white }
+        return circular ? .primary : .accentColor
+    }
+
+    private var cornerRadius: CGFloat {
+        circular ? 20 : 19
+    }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(circular ? Font.body.weight(.semibold) : Font.subheadline.weight(.medium))
             .padding(.horizontal, circular ? 0 : 10)
-            .frame(width: circular ? 34 : nil, height: 34)
-            .foregroundStyle(Color.accentColor)
+            .frame(width: circular ? 40 : nil, height: circular ? 40 : 38)
+            .foregroundStyle(foregroundColor)
             .background {
-                LiquidGlassBackground(
-                    cornerRadius: 17,
-                    material: .ultraThinMaterial,
-                    shadowOpacity: 0.05,
-                    shadowRadius: 5,
-                    shadowY: 2
-                )
+                if prominent {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.accentColor.opacity(0.92), Color.accentColor],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.28), lineWidth: 1)
+                        }
+                        .shadow(color: Color.accentColor.opacity(0.24), radius: 8, x: 0, y: 3)
+                } else {
+                    LiquidGlassBackground(
+                        cornerRadius: cornerRadius,
+                        material: .thinMaterial,
+                        shadowOpacity: 0.04,
+                        shadowRadius: 5,
+                        shadowY: 2
+                    )
+                }
             }
+            .frame(width: circular ? 44 : nil, height: 44)
+            .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed ? 0.94 : 1)
             .opacity(isEnabled ? (configuration.isPressed ? 0.72 : 1) : 0.45)
             .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
@@ -153,23 +177,26 @@ struct LiquidGlassTabBar<Item: Hashable>: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                     }
-                    .foregroundStyle(selection == item ? Color.accentColor : Color.primary.opacity(0.74))
-                    .frame(width: 84)
-                    .padding(.vertical, 7)
+                    .foregroundStyle(selection == item ? Color.accentColor : Color.primary)
+                    .frame(width: 88)
+                    .padding(.vertical, 5)
                     .background {
                         if selection == item {
                             LiquidGlassBackground(
-                                cornerRadius: 27,
+                                cornerRadius: 26,
                                 material: .thinMaterial,
-                                shadowOpacity: colorScheme == .dark ? 0.14 : 0.06,
+                                shadowOpacity: colorScheme == .dark ? 0.12 : 0.05,
                                 shadowRadius: 6,
-                                shadowY: 2
+                                shadowY: 2,
+                                darkOverlayOpacity: 0.34
                             )
-                            .padding(-4)
+                            .padding(-2)
                             .matchedGeometryEffect(id: "activeTab", in: activeTabNamespace)
                         }
                     }
+                    .frame(maxWidth: .infinity)
                 }
+                .frame(maxWidth: .infinity)
                 .buttonStyle(LiquidGlassTabItemButtonStyle())
                 .accessibilityLabel(title(item))
                 .accessibilityAddTraits(selection == item ? [.isSelected] : [])
@@ -178,45 +205,32 @@ struct LiquidGlassTabBar<Item: Hashable>: View {
         .padding(5)
         .background {
             LiquidGlassBackground(
-                cornerRadius: 33,
+                cornerRadius: 28,
                 material: .ultraThinMaterial,
-                shadowOpacity: colorScheme == .dark ? 0.22 : 0.10,
-                shadowRadius: 16,
-                shadowY: 6
+                shadowOpacity: colorScheme == .dark ? 0.20 : 0.08,
+                shadowRadius: 12,
+                shadowY: 4
             )
         }
     }
 }
 
 extension View {
-    @ViewBuilder
     func liquidGlassNavigationBar() -> some View {
-        if LiquidGlassRuntime.usesCustomLiquidGlass {
-            toolbarBackground(.ultraThinMaterial, for: .navigationBar)
-                .toolbarBackground(.visible, for: .navigationBar)
-        } else {
-            self
-        }
+        toolbarBackground(.hidden, for: .navigationBar)
     }
 
-    @ViewBuilder
-    func liquidGlassToolbarButton(circular: Bool = false) -> some View {
-        if LiquidGlassRuntime.usesCustomLiquidGlass {
-            buttonStyle(LiquidGlassButtonStyle(circular: circular))
-        } else {
-            self
-        }
+    func liquidGlassToolbarButton(circular: Bool = false, prominent: Bool = false) -> some View {
+        buttonStyle(LiquidGlassButtonStyle(circular: circular, prominent: prominent))
     }
 }
 
 enum LiquidGlassAppearance {
     static func configure() {
-        guard LiquidGlassRuntime.usesCustomLiquidGlass else { return }
-
         let appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
-        appearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
-        appearance.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.12)
+        appearance.backgroundEffect = nil
+        appearance.backgroundColor = UIColor.clear
         appearance.shadowColor = UIColor.clear
         appearance.titleTextAttributes = [.foregroundColor: UIColor.label]
         appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.label]
