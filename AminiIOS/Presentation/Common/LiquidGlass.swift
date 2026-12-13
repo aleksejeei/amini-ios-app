@@ -191,7 +191,6 @@ struct LiquidGlassTabBar<Item: Hashable>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var barWidth: CGFloat = 0
-    @State private var activeLensIndex: Int?
 
     init(
         items: [Item],
@@ -220,32 +219,15 @@ struct LiquidGlassTabBar<Item: Hashable>: View {
     #if compiler(>=6.2)
     @available(iOS 26.0, *)
     private var nativeTabBar: some View {
-        ZStack {
-            NativeLiquidGlassTabControl(
-                itemCount: items.count,
-                selectedIndex: selectedIndex,
-                onSelect: select,
-                onLensIndexChange: { activeLensIndex = $0 }
-            )
-
-            HStack(spacing: 0) {
-                ForEach(items, id: \.self) { item in
-                    tabLabel(item)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(title(item))
-                        .accessibilityAddTraits(selection == item ? [.isButton, .isSelected] : .isButton)
-                        .accessibilityAction {
-                            select(item)
-                        }
-                }
-            }
-            .allowsHitTesting(false)
-        }
-        .padding(2)
+        NativeLiquidGlassTabControl(
+            itemCount: items.count,
+            titles: items.map(title),
+            systemImages: items.map(systemImage),
+            selectedIndex: selectedIndex,
+            onSelect: select
+        )
         .frame(maxWidth: .infinity)
-        .frame(height: 54)
-        .clipShape(Capsule())
-        .glassEffect(.regular, in: Capsule())
+        .frame(height: 56)
     }
     #endif
 
@@ -314,7 +296,7 @@ struct LiquidGlassTabBar<Item: Hashable>: View {
     }
 
     private func isVisuallySelected(_ item: Item) -> Bool {
-        items.firstIndex(of: item) == (activeLensIndex ?? selectedIndex)
+        selection == item
     }
 
     private func select(index: Int) {
@@ -347,16 +329,13 @@ private struct LiquidGlassTabBarWidthPreferenceKey: PreferenceKey {
 
 private struct NativeLiquidGlassTabControl: UIViewRepresentable {
     var itemCount: Int
+    var titles: [String]
+    var systemImages: [String]
     var selectedIndex: Int
     var onSelect: (Int) -> Void
-    var onLensIndexChange: (Int?) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(
-            onSelect: onSelect,
-            onLensIndexChange: onLensIndexChange,
-            selectedIndex: selectedIndex
-        )
+        Coordinator(onSelect: onSelect, selectedIndex: selectedIndex)
     }
 
     func makeUIView(context: Context) -> LiquidGlassSegmentedControl {
@@ -365,46 +344,41 @@ private struct NativeLiquidGlassTabControl: UIViewRepresentable {
         control.selectedSegmentTintColor = nil
         control.backgroundColor = .clear
         control.apportionsSegmentWidthsByContent = false
-        control.accessibilityElementsHidden = true
+        control.accessibilityElementsHidden = false
         control.setDividerImage(
             LiquidGlassSegmentedControl.transparentImage,
             forLeftSegmentState: .normal,
             rightSegmentState: .normal,
             barMetrics: .default
         )
+        control.configureSegmentContent(titles: titles, systemImages: systemImages)
         control.addAction(
             UIAction { [weak control, weak coordinator = context.coordinator] _ in
                 guard let control, let coordinator else { return }
+                control.refreshSegmentImages()
                 coordinator.selectionChanged(in: control)
             },
             for: .valueChanged
         )
-
-        let touchTracker = LiquidGlassTouchTrackingGestureRecognizer()
-        touchTracker.cancelsTouchesInView = false
-        touchTracker.delaysTouchesBegan = false
-        touchTracker.delaysTouchesEnded = false
-        touchTracker.delegate = touchTracker
-        touchTracker.onTouchStateChanged = { [weak control, weak coordinator = context.coordinator] ended, cancelled in
-            guard let control, let coordinator else { return }
-            if ended {
-                coordinator.touchEnded(in: control, cancelled: cancelled)
-            } else {
-                coordinator.touchBegan()
-            }
+        control.onTouchBegan = { [weak coordinator = context.coordinator] in
+            coordinator?.touchBegan()
         }
-        control.addGestureRecognizer(touchTracker)
+        control.onTouchEnded = { [weak control, weak coordinator = context.coordinator] cancelled in
+            guard let control else { return }
+            coordinator?.touchEnded(in: control, cancelled: cancelled)
+        }
         return control
     }
 
     func updateUIView(_ control: LiquidGlassSegmentedControl, context: Context) {
         context.coordinator.onSelect = onSelect
-        context.coordinator.onLensIndexChange = onLensIndexChange
+        control.configureSegmentContent(titles: titles, systemImages: systemImages)
         guard !context.coordinator.isUserInteracting else { return }
         context.coordinator.committedIndex = selectedIndex
         if control.selectedSegmentIndex != selectedIndex {
             control.selectedSegmentIndex = selectedIndex
         }
+        control.refreshSegmentImages()
     }
 
     func sizeThatFits(
@@ -417,7 +391,6 @@ private struct NativeLiquidGlassTabControl: UIViewRepresentable {
 
     final class Coordinator {
         var onSelect: (Int) -> Void
-        var onLensIndexChange: (Int?) -> Void
         var committedIndex: Int
         var pendingIndex: Int?
         private var isTouching = false
@@ -426,13 +399,8 @@ private struct NativeLiquidGlassTabControl: UIViewRepresentable {
             isTouching || pendingIndex != nil
         }
 
-        init(
-            onSelect: @escaping (Int) -> Void,
-            onLensIndexChange: @escaping (Int?) -> Void,
-            selectedIndex: Int
-        ) {
+        init(onSelect: @escaping (Int) -> Void, selectedIndex: Int) {
             self.onSelect = onSelect
-            self.onLensIndexChange = onLensIndexChange
             committedIndex = selectedIndex
         }
 
@@ -444,10 +412,8 @@ private struct NativeLiquidGlassTabControl: UIViewRepresentable {
             let index = control.selectedSegmentIndex
             if isTouching {
                 pendingIndex = index
-                onLensIndexChange(index)
             } else {
                 commit(index)
-                onLensIndexChange(nil)
             }
         }
 
@@ -459,7 +425,9 @@ private struct NativeLiquidGlassTabControl: UIViewRepresentable {
             } else if let pendingIndex {
                 commit(pendingIndex)
             }
-            onLensIndexChange(nil)
+            if let control = control as? LiquidGlassSegmentedControl {
+                control.refreshSegmentImages()
+            }
         }
 
         private func commit(_ index: Int) {
@@ -470,48 +438,219 @@ private struct NativeLiquidGlassTabControl: UIViewRepresentable {
     }
 }
 
-private final class LiquidGlassTouchTrackingGestureRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
-    var onTouchStateChanged: ((_ ended: Bool, _ cancelled: Bool) -> Void)?
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        super.touchesBegan(touches, with: event)
-        guard state == .possible else { return }
-        state = .began
-        onTouchStateChanged?(false, false)
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        super.touchesEnded(touches, with: event)
-        state = .ended
-        onTouchStateChanged?(true, false)
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        super.touchesCancelled(touches, with: event)
-        state = .cancelled
-        onTouchStateChanged?(true, true)
-    }
-
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-    ) -> Bool {
-        true
-    }
-}
-
 private final class LiquidGlassSegmentedControl: UISegmentedControl {
+    var onTouchBegan: (() -> Void)?
+    var onTouchEnded: ((_ cancelled: Bool) -> Void)?
+
     static let transparentImage: UIImage = {
         UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in }
     }()
 
+    private var activeTouches: Set<UITouch>?
+    private var activeEvent: UIEvent?
+    private var downX: CGFloat = 0
+    private var isDraggingLens = false
+    private var grabWorkItem: DispatchWorkItem?
+    private var xOffset: CGFloat = 0
+    private var lastTranslatedX: CGFloat = 0
+    private var conversionOverride: (now: CGPoint, previous: CGPoint, x: CGFloat)?
+    private var segmentTitles: [String] = []
+    private var segmentSystemImages: [String] = []
+
     override var alignmentRectInsets: UIEdgeInsets { .zero }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        for view in subviews where view is UIImageView {
-            view.alpha = 0
+    func configureSegmentContent(titles: [String], systemImages: [String]) {
+        guard titles != segmentTitles || systemImages != segmentSystemImages else { return }
+        segmentTitles = titles
+        segmentSystemImages = systemImages
+        refreshSegmentImages()
+    }
+
+    func refreshSegmentImages() {
+        guard segmentTitles.count == numberOfSegments,
+              segmentSystemImages.count == numberOfSegments
+        else { return }
+        for index in 0..<numberOfSegments {
+            let image = Self.segmentImage(
+                title: segmentTitles[index],
+                systemImage: segmentSystemImages[index],
+                selected: index == selectedSegmentIndex,
+                traitCollection: traitCollection
+            )
+            setImage(image, forSegmentAt: index)
         }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        refreshSegmentImages()
+    }
+
+    private static func segmentImage(
+        title: String,
+        systemImage: String,
+        selected: Bool,
+        traitCollection: UITraitCollection
+    ) -> UIImage {
+        let color: UIColor = selected ? .systemBlue : .label
+        let symbolConfiguration = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
+        let symbol = UIImage(systemName: systemImage, withConfiguration: symbolConfiguration)?
+            .withTintColor(color, renderingMode: .alwaysOriginal)
+        let font = UIFont.systemFont(ofSize: 11, weight: .medium)
+        let textAttributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: color
+        ]
+        let textSize = title.size(withAttributes: textAttributes)
+        let iconSize = symbol?.size ?? .zero
+        let spacing: CGFloat = symbol == nil ? 0 : 2
+        let size = CGSize(
+            width: max(iconSize.width, textSize.width).rounded(.up),
+            height: (iconSize.height + spacing + textSize.height).rounded(.up)
+        )
+        let format = UIGraphicsImageRendererFormat(for: traitCollection)
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            if let symbol {
+                symbol.draw(at: CGPoint(x: (size.width - iconSize.width) / 2, y: 0))
+            }
+            title.draw(
+                at: CGPoint(
+                    x: (size.width - textSize.width) / 2,
+                    y: iconSize.height + spacing
+                ),
+                withAttributes: textAttributes
+            )
+        }
+        let renderedImage = image.withRenderingMode(.alwaysOriginal)
+        renderedImage.accessibilityLabel = title
+        return renderedImage
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        onTouchBegan?()
+        cancelGrab()
+        activeTouches = touches
+        activeEvent = event
+        let x = touches.first?.location(in: self).x ?? 0
+        downX = x
+        isDraggingLens = tab(at: x) == selectedSegmentIndex
+        xOffset = 0
+        lastTranslatedX = x
+        forward(touches, event: event) {
+            super.touchesBegan(touches, with: event)
+        }
+        scheduleGrabIfNeeded()
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard activeTouches != nil else {
+            super.touchesMoved(touches, with: event)
+            return
+        }
+        if !isDraggingLens, let x = touches.first?.location(in: self).x, abs(x - downX) > 10 {
+            grab(tab(at: x), underFinger: true)
+        }
+        forward(touches, event: event) {
+            super.touchesMoved(touches, with: event)
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        cancelGrab()
+        forward(touches, event: event) {
+            super.touchesEnded(touches, with: event)
+        }
+        resetTouchState()
+        onTouchEnded?(false)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        cancelGrab()
+        super.touchesCancelled(touches, with: event)
+        resetTouchState()
+        onTouchEnded?(true)
+    }
+
+    override func convert(_ point: CGPoint, from view: UIView?) -> CGPoint {
+        var converted = super.convert(point, from: view)
+        if let conversionOverride, view === window {
+            if point == conversionOverride.now {
+                converted.x = conversionOverride.x
+            } else if point == conversionOverride.previous {
+                converted.x = lastTranslatedX
+            }
+        }
+        return converted
+    }
+
+    private func scheduleGrabIfNeeded() {
+        guard !isDraggingLens else { return }
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self,
+                  activeTouches != nil,
+                  !isDraggingLens,
+                  let x = activeTouches?.first?.location(in: self).x
+            else { return }
+            let index = tab(at: x)
+            guard index != selectedSegmentIndex else { return }
+            grab(index)
+        }
+        grabWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: workItem)
+    }
+
+    private func grab(_ index: Int, underFinger: Bool = false) {
+        guard let touches = activeTouches, let event = activeEvent else { return }
+        cancelGrab()
+        isDraggingLens = true
+        super.touchesCancelled(touches, with: event)
+        selectedSegmentIndex = index
+        sendActions(for: .valueChanged)
+        forward(touches, event: event) {
+            super.touchesBegan(touches, with: event)
+        }
+        if underFinger {
+            xOffset = lastTranslatedX - centerX(of: index)
+        }
+    }
+
+    private func forward(_ touches: Set<UITouch>, event: UIEvent?, _ call: () -> Void) {
+        guard let touch = touches.first, let window else {
+            call()
+            return
+        }
+        let now = touch.location(in: window)
+        let x = super.convert(now, from: window).x + xOffset
+        conversionOverride = (now, touch.previousLocation(in: window), x)
+        call()
+        conversionOverride = nil
+        lastTranslatedX = x
+    }
+
+    private func tab(at x: CGFloat) -> Int {
+        guard numberOfSegments > 0, bounds.width > 0 else { return 0 }
+        let width = bounds.width / CGFloat(numberOfSegments)
+        return min(max(Int(x / width), 0), numberOfSegments - 1)
+    }
+
+    private func centerX(of index: Int) -> CGFloat {
+        guard numberOfSegments > 0 else { return 0 }
+        let width = bounds.width / CGFloat(numberOfSegments)
+        return (CGFloat(index) + 0.5) * width
+    }
+
+    private func cancelGrab() {
+        grabWorkItem?.cancel()
+        grabWorkItem = nil
+    }
+
+    private func resetTouchState() {
+        activeTouches = nil
+        activeEvent = nil
+        isDraggingLens = false
+        xOffset = 0
+        lastTranslatedX = 0
+        conversionOverride = nil
     }
 }
 
