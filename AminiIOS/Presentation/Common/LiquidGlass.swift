@@ -228,6 +228,10 @@ struct LiquidGlassTabBar<Item: Hashable>: View {
         )
         .frame(maxWidth: .infinity)
         .frame(height: 56)
+        .background {
+            Color.clear
+                .glassEffect(.regular, in: Capsule())
+        }
     }
     #endif
 
