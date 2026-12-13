@@ -73,6 +73,7 @@ final class AdminViewModel: ObservableObject {
 
 @MainActor
 struct AdminView: View {
+    @Environment(\.dismiss) private var dismiss
     @StateObject private var model: AdminViewModel
     @State private var eventFilter = ""
     @State private var pendingAction: (user: AdminUser, action: String)?
@@ -148,6 +149,19 @@ struct AdminView: View {
             }
         }
         .navigationTitle("Администрирование")
+        .navigationBarBackButtonHidden(true)
+        .liquidGlassNavigationBar()
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.left")
+                }
+                .buttonStyle(LiquidGlassButtonStyle(circular: true))
+                .accessibilityLabel("Назад")
+            }
+        }
         .confirmationDialog("Подтвердить действие для \(pendingAction?.user.username ?? "")?",
                             isPresented: Binding(
             get: { pendingAction != nil },

@@ -4,13 +4,14 @@ import SwiftUI
 struct ChatListView: View {
     @EnvironmentObject private var container: AppContainer
     @StateObject private var viewModel: ChatListViewModel
-    @State private var path = NavigationPath()
+    @Binding private var path: NavigationPath
     @State private var showsNewChat = false
     @State private var pendingDirectUser: User?
     @State private var pendingGroupChat: Chat?
 
-    init(viewModel: ChatListViewModel) {
+    init(viewModel: ChatListViewModel, path: Binding<NavigationPath>) {
         _viewModel = StateObject(wrappedValue: viewModel)
+        _path = path
     }
 
     var body: some View {
@@ -25,6 +26,7 @@ struct ChatListView: View {
                 }
             }
             .navigationTitle("Чаты")
+            .liquidGlassNavigationBar()
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
@@ -32,6 +34,7 @@ struct ChatListView: View {
                     } label: {
                         Image(systemName: "square.and.pencil")
                     }
+                    .buttonStyle(LiquidGlassButtonStyle(circular: true))
                     .accessibilityLabel("Новый чат")
                 }
             }

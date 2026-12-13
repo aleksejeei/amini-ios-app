@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct ConversationView: View {
     @StateObject private var viewModel: ConversationViewModel
     @EnvironmentObject private var container: AppContainer
+    @Environment(\.dismiss) private var dismiss
     @State private var showsGroupMembers = false
     @State private var showsFilePicker = false
     @State private var showsHistoryFilter = false
@@ -33,8 +34,18 @@ struct ConversationView: View {
         }
         .navigationTitle(viewModel.state.title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .navigationBarBackButtonHidden(true)
+        .liquidGlassNavigationBar()
         .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.left")
+                }
+                .buttonStyle(LiquidGlassButtonStyle(circular: true))
+                .accessibilityLabel("Назад")
+            }
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
                     Text(viewModel.state.title)
@@ -57,6 +68,7 @@ struct ConversationView: View {
                     } label: {
                         Image(systemName: "person.2")
                     }
+                    .buttonStyle(LiquidGlassButtonStyle(circular: true))
                     .accessibilityLabel("Участники")
                 }
             }
@@ -66,6 +78,7 @@ struct ConversationView: View {
                 } label: {
                     Image(systemName: "line.3.horizontal.decrease.circle")
                 }
+                .buttonStyle(LiquidGlassButtonStyle(circular: true))
                 .accessibilityLabel("Фильтр истории")
             }
         }
@@ -263,6 +276,7 @@ private struct HistoryFilterView: View {
                 Button(action: { onApply(nil) }, label: { Text("Сбросить фильтр") })
             }
             .navigationTitle("История")
+            .liquidGlassNavigationBar()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Применить") {
@@ -288,6 +302,7 @@ private struct HistoryFilterView: View {
                             onApply(filter)
                         }
                     }
+                    .buttonStyle(LiquidGlassButtonStyle())
                 }
             }
         }

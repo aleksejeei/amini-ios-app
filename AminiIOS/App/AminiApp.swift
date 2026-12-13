@@ -5,6 +5,7 @@ struct AminiApp: App {
     @StateObject private var container: AppContainer
 
     init() {
+        LiquidGlassAppearance.configure()
         _container = StateObject(wrappedValue: AppContainer())
     }
 

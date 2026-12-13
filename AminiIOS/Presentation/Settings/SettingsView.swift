@@ -31,6 +31,7 @@ struct SettingsView: View {
             sessionSection
         }
         .navigationTitle("Настройки")
+        .liquidGlassNavigationBar()
         .task {
             viewModel.send(.load)
             viewModel.send(.loadBackups)
@@ -55,6 +56,7 @@ struct SettingsView: View {
                     .disabled(backupPassword.isEmpty || viewModel.state.isProcessingBackup)
                 }
                 .navigationTitle("Копия ключа")
+                .liquidGlassNavigationBar()
             }
         }
         .sheet(item: $backupForRecovery, onDismiss: { recoveryPassword = "" }) { backup in
@@ -71,6 +73,7 @@ struct SettingsView: View {
                     .disabled(recoveryPassword.isEmpty || viewModel.state.isProcessingBackup)
                 }
                 .navigationTitle("Восстановление")
+                .liquidGlassNavigationBar()
             }
         }
         .confirmationDialog("Удалить резервную копию?", isPresented: Binding(
@@ -333,9 +336,11 @@ struct SettingsView: View {
             }
             .navigationTitle("Смена пароля")
             .navigationBarTitleDisplayMode(.inline)
+            .liquidGlassNavigationBar()
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("Отмена") { showsPasswordSheet = false }
+                        .buttonStyle(LiquidGlassButtonStyle())
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
@@ -347,6 +352,7 @@ struct SettingsView: View {
                             Text("Сохранить")
                         }
                     }
+                    .buttonStyle(LiquidGlassButtonStyle())
                     .disabled(viewModel.state.isChangingPassword)
                 }
             }

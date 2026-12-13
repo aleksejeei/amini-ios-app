@@ -71,9 +71,11 @@ struct NewChatView: View {
             }
             .navigationTitle("Новый чат")
             .navigationBarTitleDisplayMode(.inline)
+            .liquidGlassNavigationBar()
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("Закрыть") { dismiss() }
+                        .buttonStyle(LiquidGlassButtonStyle())
                 }
             }
             .searchable(text: Binding(

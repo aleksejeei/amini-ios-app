@@ -159,9 +159,11 @@ struct GroupMembersView: View {
                 }
             }
             .navigationTitle("Участники группы")
+            .liquidGlassNavigationBar()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Готово") { dismiss() }
+                        .buttonStyle(LiquidGlassButtonStyle())
                 }
             }
             .task { model.load() }
