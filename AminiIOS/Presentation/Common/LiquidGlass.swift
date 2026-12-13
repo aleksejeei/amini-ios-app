@@ -189,6 +189,7 @@ struct LiquidGlassTabBar<Item: Hashable>: View {
 
     @Namespace private var activeTabNamespace
     @Environment(\.colorScheme) private var colorScheme
+    @State private var barWidth: CGFloat = 0
 
     init(
         items: [Item],
@@ -206,9 +207,7 @@ struct LiquidGlassTabBar<Item: Hashable>: View {
         HStack(spacing: 0) {
             ForEach(items, id: \.self) { item in
                 Button {
-                    withAnimation(.spring(response: 0.36, dampingFraction: 0.78)) {
-                        selection = item
-                    }
+                    select(item)
                 } label: {
                     VStack(spacing: 2) {
                         Image(systemName: systemImage(item))
@@ -229,20 +228,57 @@ struct LiquidGlassTabBar<Item: Hashable>: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
                 .buttonStyle(LiquidGlassTabItemButtonStyle())
                 .accessibilityLabel(title(item))
                 .accessibilityAddTraits(selection == item ? [.isSelected] : [])
             }
         }
         .padding(5)
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: LiquidGlassTabBarWidthPreferenceKey.self, value: proxy.size.width)
+            }
+        }
+        .onPreferenceChange(LiquidGlassTabBarWidthPreferenceKey.self) { width in
+            barWidth = width
+        }
         .liquidGlassSurface(
             cornerRadius: 28,
             material: .ultraThinMaterial,
             shadowOpacity: colorScheme == .dark ? 0.20 : 0.08,
             shadowRadius: 12,
-            shadowY: 4,
-            interactive: true
+            shadowY: 4
         )
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    selectItem(at: value.location.x)
+                }
+        )
+    }
+
+    private func selectItem(at xPosition: CGFloat) {
+        guard barWidth > 0, !items.isEmpty else { return }
+        let itemWidth = barWidth / CGFloat(items.count)
+        let index = min(max(Int(xPosition / itemWidth), 0), items.count - 1)
+        select(items[index])
+    }
+
+    private func select(_ item: Item) {
+        guard selection != item else { return }
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.78)) {
+            selection = item
+        }
+    }
+}
+
+private struct LiquidGlassTabBarWidthPreferenceKey: PreferenceKey {
+    static var defaultValue: CGFloat { 0 }
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }
 
@@ -252,7 +288,6 @@ private struct LiquidGlassSurfaceModifier: ViewModifier {
     var shadowOpacity: Double
     var shadowRadius: CGFloat
     var shadowY: CGFloat
-    var interactive: Bool
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -264,7 +299,7 @@ private struct LiquidGlassSurfaceModifier: ViewModifier {
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *), !reduceTransparency {
-            content.glassEffect(nativeGlass, in: shape)
+            content.glassEffect(.regular, in: shape)
         } else {
             fallback(content)
         }
@@ -272,17 +307,6 @@ private struct LiquidGlassSurfaceModifier: ViewModifier {
         fallback(content)
         #endif
     }
-
-    #if compiler(>=6.2)
-    @available(iOS 26.0, *)
-    private var nativeGlass: Glass {
-        var glass = Glass.regular
-        if interactive {
-            glass = glass.interactive()
-        }
-        return glass
-    }
-    #endif
 
     private func fallback(_ content: Content) -> some View {
         content.background {
@@ -303,8 +327,7 @@ extension View {
         material: Material = .ultraThinMaterial,
         shadowOpacity: Double = 0.16,
         shadowRadius: CGFloat = 18,
-        shadowY: CGFloat = 8,
-        interactive: Bool = false
+        shadowY: CGFloat = 8
     ) -> some View {
         modifier(
             LiquidGlassSurfaceModifier(
@@ -312,8 +335,7 @@ extension View {
                 material: material,
                 shadowOpacity: shadowOpacity,
                 shadowRadius: shadowRadius,
-                shadowY: shadowY,
-                interactive: interactive
+                shadowY: shadowY
             )
         )
     }
