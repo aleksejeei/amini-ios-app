@@ -345,22 +345,6 @@ private struct NativeLiquidGlassTabControl: UIViewRepresentable {
         control.backgroundColor = .clear
         control.apportionsSegmentWidthsByContent = false
         control.accessibilityElementsHidden = false
-        let dividerStates: [UIControl.State] = [
-            .normal,
-            .selected,
-            .highlighted,
-            [.selected, .highlighted]
-        ]
-        for leftState in dividerStates {
-            for rightState in dividerStates {
-                control.setDividerImage(
-                    LiquidGlassSegmentedControl.transparentImage,
-                    forLeftSegmentState: leftState,
-                    rightSegmentState: rightState,
-                    barMetrics: .default
-                )
-            }
-        }
         control.configureSegmentContent(titles: titles, systemImages: systemImages)
         control.addAction(
             UIAction { [weak control, weak coordinator = context.coordinator] _ in
@@ -451,10 +435,6 @@ private struct NativeLiquidGlassTabControl: UIViewRepresentable {
 private final class LiquidGlassSegmentedControl: UISegmentedControl {
     var onTouchBegan: (() -> Void)?
     var onTouchEnded: ((_ cancelled: Bool) -> Void)?
-
-    static let transparentImage: UIImage = {
-        UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in }
-    }()
 
     private var activeTouches: Set<UITouch>?
     private var activeEvent: UIEvent?
