@@ -143,7 +143,7 @@ struct ConversationView: View {
                             .onAppear { viewModel.send(.loadOlder) }
                     }
                     ForEach(viewModel.state.messages) { message in
-                        MessageBubble(message: message) {
+                        MessageBubble(message: message, senderName: viewModel.senderDisplayName(for: message)) {
                             viewModel.send(.retry(message))
                         } download: {
                             viewModel.send(.download(message))
@@ -296,6 +296,7 @@ private struct HistoryFilterView: View {
 
 private struct MessageBubble: View {
     let message: Message
+    let senderName: String?
     let retry: () -> Void
     let download: () -> Void
 
@@ -303,6 +304,13 @@ private struct MessageBubble: View {
         HStack {
             if message.isOutgoing { Spacer(minLength: 40) }
             VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 4) {
+                if let senderName {
+                    Text(senderName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
                 Text(message.displayText)
                     .font(.body)
                     .foregroundStyle(message.isOutgoing ? Color.white : Color.primary)

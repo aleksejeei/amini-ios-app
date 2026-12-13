@@ -22,6 +22,19 @@ final class UserAPI: @unchecked Sendable {
         return try await http.get("/users", query: items)
     }
 
+    func userDirectory() async throws -> [UserDTO] {
+        var result: [UserDTO] = []
+        var cursor: String?
+        var visitedCursors = Set<String>()
+        repeat {
+            let page = try await searchUsers(query: "", limit: 50, cursor: cursor)
+            result.append(contentsOf: page.items)
+            cursor = page.next_cursor?.isEmpty == false ? page.next_cursor : nil
+            if let cursor, !visitedCursors.insert(cursor).inserted { throw AppError.invalidResponse }
+        } while cursor != nil
+        return result
+    }
+
     func keys(userID: String) async throws -> UserKeysResponseDTO {
         try await http.get("/users/\(userID)/keys")
     }

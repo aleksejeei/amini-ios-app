@@ -35,7 +35,7 @@ final class GroupMembersViewModel: ObservableObject {
             do {
                 self.currentUserID = await self.people.currentUser()?.id
                 self.group = try await self.chats.group(chatID: self.chatID)
-                let directory = try await self.loadUserDirectory()
+                let directory = try await self.people.userDirectory()
                 self.usernames = Dictionary(uniqueKeysWithValues: directory.map { ($0.id.lowercased(), $0.username) })
                 self.errorMessage = nil
             } catch {
@@ -81,19 +81,6 @@ final class GroupMembersViewModel: ObservableObject {
 
     func remove(_ member: GroupMember) {
         perform { try await self.chats.removeMember(chatID: self.chatID, userID: member.userID) }
-    }
-
-    private func loadUserDirectory() async throws -> [User] {
-        var result: [User] = []
-        var cursor: String?
-        var visited = Set<String>()
-        repeat {
-            let page = try await people.searchUsers(query: "", limit: 50, cursor: cursor)
-            result.append(contentsOf: page.users)
-            cursor = page.nextCursor?.isEmpty == false ? page.nextCursor : nil
-            if let cursor, !visited.insert(cursor).inserted { throw AppError.invalidResponse }
-        } while cursor != nil
-        return result
     }
 
     private func perform(_ operation: @escaping () async throws -> Void) {

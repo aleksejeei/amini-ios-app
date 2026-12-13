@@ -21,6 +21,52 @@ final class HTTPClientContractTests: XCTestCase {
         )
     }
 
+    func testUserDirectoryFollowsPagination() async throws {
+        var cursors: [String?] = []
+        let (client, _) = await makeClient { request in
+            XCTAssertEqual(request.url?.path, "/users")
+            let components = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+            let queryItems = components?.queryItems ?? []
+            XCTAssertEqual(queryItems.first(where: { $0.name == "q" })?.value, "")
+            XCTAssertEqual(queryItems.first(where: { $0.name == "limit" })?.value, "50")
+            let cursor = queryItems.first(where: { $0.name == "cursor" })?.value
+            cursors.append(cursor)
+            if cursor == nil {
+                return (200, Data("""
+                    {"items":[{"id":"11111111-1111-4111-8111-111111111111","username":"alex","online":true,"created_at":1735689600000}],"next_cursor":"cursor-1"}
+                    """.utf8))
+            }
+            XCTAssertEqual(cursor, "cursor-1")
+            return (200, Data("""
+                {"items":[{"id":"22222222-2222-4222-8222-222222222222","username":"bob","online":false,"created_at":1735689600000}],"next_cursor":""}
+                """.utf8))
+        }
+
+        let users = try await UserAPI(http: client).userDirectory()
+        XCTAssertEqual(users.map(\.username), ["alex", "bob"])
+        XCTAssertEqual(cursors.count, 2)
+        XCTAssertNil(cursors[0])
+        XCTAssertEqual(cursors[1], "cursor-1")
+    }
+
+    func testUserDirectoryRejectsRepeatedCursor() async throws {
+        var requestCount = 0
+        let (client, _) = await makeClient { _ in
+            requestCount += 1
+            return (200, Data("""
+                {"items":[],"next_cursor":"cursor-1"}
+                """.utf8))
+        }
+
+        do {
+            _ = try await UserAPI(http: client).userDirectory()
+            XCTFail("A non-progressing user directory cursor must fail")
+        } catch {
+            XCTAssertEqual(error as? AppError, .invalidResponse)
+        }
+        XCTAssertEqual(requestCount, 2)
+    }
+
     func testMetricsReturnsTextWithoutJSONDecoder() async throws {
         let (client, _) = await makeClient { request in
             XCTAssertEqual(request.url?.path, "/admin/metrics")

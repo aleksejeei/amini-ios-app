@@ -22,6 +22,7 @@ final class ConversationViewModel: ObservableObject {
         var isConnected = false
         var errorMessage: String?
         var subtitle: String?
+        var senderNames: [String: String] = [:]
     }
 
     enum Action {
@@ -49,6 +50,11 @@ final class ConversationViewModel: ObservableObject {
     private var presenceSnapshot: Set<String>?
     private var didStart = false
     private var pendingFilterRefresh = false
+    private var senderNamesTask: Task<Void, Never>?
+    private var senderNamesRetryTask: Task<Void, Never>?
+    private var senderNamesLoadedAt: Date?
+    private var senderNamesReady = false
+    private static let senderNamesRefreshInterval: TimeInterval = 60
     var groupChatID: String? { chat?.kind == .group ? chat?.id : nil }
 
     init(
@@ -74,6 +80,13 @@ final class ConversationViewModel: ObservableObject {
 
     deinit {
         eventsTask?.cancel()
+        senderNamesTask?.cancel()
+        senderNamesRetryTask?.cancel()
+    }
+
+    func senderDisplayName(for message: Message) -> String? {
+        GroupSenderDisplay.name(for: message, chatKind: chat?.kind,
+                                senderNames: state.senderNames, senderNamesReady: senderNamesReady)
     }
 
     func send(_ action: Action) {
@@ -129,6 +142,7 @@ final class ConversationViewModel: ObservableObject {
             self.applyPresenceSnapshot()
             if let chatID = self.resolvedChatID {
                 self.state.messages = await self.messageRepository.cachedMessages(chatID: chatID)
+                self.loadSenderNamesIfNeeded()
             }
             do {
                 let page = try await self.messageRepository.history(
@@ -159,6 +173,7 @@ final class ConversationViewModel: ObservableObject {
                     if let last = self.state.messages.last(where: { !$0.isOutgoing && !$0.id.hasPrefix("local-") }) {
                         await self.messageRepository.markAsRead(chatID: chatID, upToMessageID: last.id)
                     }
+                    self.loadSenderNamesIfNeeded()
                 }
                 self.state.errorMessage = nil
             } catch {
@@ -192,6 +207,7 @@ final class ConversationViewModel: ObservableObject {
                 } else if let chatID = self.resolvedChatID {
                     self.state.messages = await self.messageRepository.cachedMessages(chatID: chatID)
                 }
+                self.loadSenderNamesIfNeeded()
             } catch {
                 self.state.errorMessage = error.localizedDescription
             }
@@ -222,6 +238,7 @@ final class ConversationViewModel: ObservableObject {
                 } else if let chatID = self.resolvedChatID {
                     self.state.messages = await self.messageRepository.cachedMessages(chatID: chatID)
                 }
+                self.loadSenderNamesIfNeeded()
                 self.state.errorMessage = nil
             } catch {
                 self.state.errorMessage = error.localizedDescription
@@ -308,6 +325,7 @@ final class ConversationViewModel: ObservableObject {
                         } else {
                             self.state.messages = cached
                         }
+                        self.loadSenderNamesIfNeeded()
                     }
                 }
             }
@@ -333,6 +351,7 @@ final class ConversationViewModel: ObservableObject {
         if let last = state.messages.last(where: { !$0.isOutgoing && !$0.id.hasPrefix("local-") }) {
             await messageRepository.markAsRead(chatID: chatID, upToMessageID: last.id)
         }
+        loadSenderNamesIfNeeded()
     }
 
     private func matches(_ message: Message, filter: MessageHistoryFilter) -> Bool {
@@ -341,6 +360,65 @@ final class ConversationViewModel: ObservableObject {
         if let from = filter.fromMilliseconds, message.createdAt.unixMilliseconds < from { return false }
         if let until = filter.untilMilliseconds, message.createdAt.unixMilliseconds > until { return false }
         return true
+    }
+
+    private func loadSenderNamesIfNeeded() {
+        guard chat?.kind == .group else { return }
+        let hasUnknownSenders = state.messages.contains {
+            !$0.isOutgoing && state.senderNames[$0.senderID.lowercased()] == nil
+        }
+        guard hasUnknownSenders else {
+            senderNamesRetryTask?.cancel()
+            senderNamesRetryTask = nil
+            return
+        }
+        guard senderNamesTask == nil else { return }
+        if let senderNamesLoadedAt {
+            let remaining = Self.senderNamesRefreshInterval - Date().timeIntervalSince(senderNamesLoadedAt)
+            if remaining > 0 {
+                scheduleSenderNamesReload(after: remaining)
+                return
+            }
+        }
+        loadSenderNames()
+    }
+
+    private func scheduleSenderNamesReload(after delay: TimeInterval) {
+        guard senderNamesRetryTask == nil else { return }
+        senderNamesRetryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(delay, 0.1) * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            self.senderNamesRetryTask = nil
+            self.loadSenderNamesIfNeeded()
+        }
+    }
+
+    private func loadSenderNames() {
+        guard chat?.kind == .group, senderNamesTask == nil else { return }
+        senderNamesRetryTask?.cancel()
+        senderNamesRetryTask = nil
+        let userRepository = self.userRepository
+        senderNamesTask = Task { [weak self, userRepository] in
+            defer {
+                self?.senderNamesTask = nil
+                self?.loadSenderNamesIfNeeded()
+            }
+            do {
+                let users = try await userRepository.userDirectory()
+                guard !Task.isCancelled, let self else { return }
+                var names = self.state.senderNames
+                for user in users {
+                    names[user.id.lowercased()] = user.username
+                }
+                self.state.senderNames = names
+                self.senderNamesReady = true
+                self.senderNamesLoadedAt = Date()
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                AppLogger.networkError("User directory could not be loaded")
+                self.senderNamesLoadedAt = Date()
+            }
+        }
     }
 
     private func updatePresence(userID: String, online: Bool) {

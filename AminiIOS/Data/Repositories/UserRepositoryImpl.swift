@@ -16,6 +16,10 @@ final class UserRepositoryImpl: UserRepository, @unchecked Sendable {
         return (response.items.map(UserMapper.domain), response.next_cursor)
     }
 
+    func userDirectory() async throws -> [User] {
+        try await userAPI.userDirectory().map(UserMapper.domain)
+    }
+
     func devices() async throws -> [Device] {
         let response = try await userAPI.devices()
         return response.items.map(UserMapper.domain)
