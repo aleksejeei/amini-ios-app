@@ -25,10 +25,20 @@ struct ChatListView: View {
                     chatList
                 }
             }
-            .navigationTitle("Чаты")
+            .navigationTitle(viewModel.state.isConnected ? "Чаты" : "Подключение")
             .navigationBarTitleDisplayMode(.inline)
             .liquidGlassNavigationBar()
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 6) {
+                        if !viewModel.state.isConnected {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                        Text(viewModel.state.isConnected ? "Чаты" : "Подключение")
+                            .font(.headline)
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         showsNewChat = true
@@ -112,13 +122,6 @@ struct ChatListView: View {
 
     private var chatList: some View {
         List {
-            if !viewModel.state.isConnected {
-                Section {
-                    Label("Соединение восстанавливается…", systemImage: "arrow.triangle.2.circlepath")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
             ForEach(viewModel.state.chats) { chat in
                 Button {
                     path.append(chat)
