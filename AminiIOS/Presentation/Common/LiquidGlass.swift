@@ -16,6 +16,10 @@ enum LiquidGlassRuntime {
     }
 }
 
+enum BottomEdgeLayout {
+    static let inset: CGFloat = 20
+}
+
 struct LiquidGlassBackground: View {
     var cornerRadius: CGFloat
     var material: Material = .ultraThinMaterial

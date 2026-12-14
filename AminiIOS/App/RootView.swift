@@ -103,12 +103,13 @@ private struct MainTabView: View {
                     title: { $0.title },
                     systemImage: { $0.systemImage }
                 )
-                .padding(.horizontal, 20)
+                .padding(.horizontal, BottomEdgeLayout.inset)
                 .frame(maxWidth: 430)
-                .padding(.bottom, 8)
+                .padding(.bottom, BottomEdgeLayout.inset)
                 .transition(.opacity)
             }
         }
+        .ignoresSafeArea(.container, edges: .bottom)
         .animation(.easeInOut(duration: 0.18), value: isTabBarVisible)
     }
 

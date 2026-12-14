@@ -35,6 +35,7 @@ struct ConversationView: View {
             messagesArea
             composer
         }
+        .ignoresSafeArea(.container, edges: .bottom)
         .navigationTitle(viewModel.state.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(LiquidGlassRuntime.usesCustomLiquidGlass)
@@ -201,7 +202,7 @@ struct ConversationView: View {
     }
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             Button {
                 showsFilePicker = true
             } label: {
@@ -231,7 +232,8 @@ struct ConversationView: View {
             .accessibilityLabel("Отправить")
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.top, 10)
+        .padding(.bottom, BottomEdgeLayout.inset)
         .background(.bar)
     }
 }
