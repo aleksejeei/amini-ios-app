@@ -9,36 +9,41 @@ final class HTTPClient: @unchecked Sendable {
     private let session: URLSession
     private let baseURLProvider: @Sendable () -> URL
     private let tokenStore: SessionStore
+    private let refreshCookieStore: RefreshCookieStore?
     var refreshHandler: RefreshHandler?
     var authenticationFailureHandler: (@Sendable () async -> Void)?
 
     init(
         baseURLProvider: @escaping @Sendable () -> URL,
         tokenStore: SessionStore,
-        session: URLSession? = nil
+        session: URLSession? = nil,
+        refreshCookieStore: RefreshCookieStore? = nil
     ) {
         self.baseURLProvider = baseURLProvider
         self.tokenStore = tokenStore
+        self.refreshCookieStore = refreshCookieStore
         if let session {
             self.session = session
         } else {
-            let configuration = URLSessionConfiguration.default
+            let configuration = URLSessionConfiguration.ephemeral
             configuration.timeoutIntervalForRequest = 25
             configuration.timeoutIntervalForResource = 60
-            configuration.httpCookieStorage = HTTPCookieStorage.shared
-            configuration.httpCookieAcceptPolicy = .always
-            configuration.httpShouldSetCookies = true
+            configuration.httpCookieStorage = nil
+            configuration.httpCookieAcceptPolicy = .never
+            configuration.httpShouldSetCookies = false
             self.session = URLSession(configuration: configuration)
         }
+        migrateLegacySharedCookies()
     }
 
     func clearCookies() {
-        guard let cookieStorage = session.configuration.httpCookieStorage,
-              let host = baseURLProvider().host?.lowercased() else { return }
-        for cookie in cookieStorage.cookies ?? [] {
+        refreshCookieStore?.clear()
+        guard let host = baseURLProvider().host?.lowercased() else { return }
+        let sharedStorage = HTTPCookieStorage.shared
+        for cookie in sharedStorage.cookies ?? [] where cookie.name == RefreshCookieStore.cookieName {
             let cookieDomain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
             if cookieDomain == host || host.hasSuffix("." + cookieDomain) {
-                cookieStorage.deleteCookie(cookie)
+                sharedStorage.deleteCookie(cookie)
             }
         }
     }
@@ -207,7 +212,9 @@ final class HTTPClient: @unchecked Sendable {
         contentType: String? = nil,
         accept: String = "application/json"
     ) async throws -> (data: Data, response: HTTPURLResponse, sessionVersion: Int) {
-        let url = try makeURL(path: path, query: query)
+        let baseURL = baseURLProvider()
+        let serverKey = ServerConfigurationStore.canonicalServerString(for: baseURL)
+        let url = try makeURL(path: path, query: query, baseURL: baseURL)
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue(accept, forHTTPHeaderField: "Accept")
@@ -219,6 +226,9 @@ final class HTTPClient: @unchecked Sendable {
             if let contentType {
                 request.setValue(contentType, forHTTPHeaderField: "Content-Type")
             }
+        }
+        if path == "/auth/refresh", let cookieHeader = refreshCookieStore?.cookieHeader(for: url, server: serverKey) {
+            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
         }
         var sessionVersion = await tokenStore.sessionLifecycleVersion()
         if requiresAuth {
@@ -237,7 +247,74 @@ final class HTTPClient: @unchecked Sendable {
         guard let httpResponse = response as? HTTPURLResponse else {
             throw AppError.invalidResponse
         }
+        let didCaptureRefreshCookie = try captureRefreshCookie(from: httpResponse, server: serverKey)
+        if refreshCookieStore != nil,
+           path == "/login" || path == "/auth/refresh",
+           (200..<300).contains(httpResponse.statusCode),
+           !didCaptureRefreshCookie {
+            throw AppError.invalidResponse
+        }
         return (data, httpResponse, sessionVersion)
+    }
+
+    private func captureRefreshCookie(from response: HTTPURLResponse, server: String) throws -> Bool {
+        guard let refreshCookieStore, let url = response.url else { return false }
+        var headerFields: [String: String] = [:]
+        for (key, value) in response.allHeaderFields {
+            guard let name = key as? String else { continue }
+            let normalizedName = name.caseInsensitiveCompare("Set-Cookie") == .orderedSame ? "Set-Cookie" : name
+            let stringValue: String?
+            if let string = value as? String {
+                stringValue = string
+            } else if let values = value as? [String] {
+                stringValue = values.joined(separator: "\n")
+            } else {
+                stringValue = nil
+            }
+            guard let stringValue else { continue }
+            if let existing = headerFields[normalizedName] {
+                headerFields[normalizedName] = existing + "\n" + stringValue
+            } else {
+                headerFields[normalizedName] = stringValue
+            }
+        }
+        let cookies = HTTPCookie.cookies(withResponseHeaderFields: headerFields, for: url)
+        guard let cookie = cookies.first(where: { $0.name == RefreshCookieStore.cookieName }) else { return false }
+        if cookie.value.isEmpty || (cookie.expiresDate?.timeIntervalSinceNow ?? 0) <= 0 {
+            refreshCookieStore.clear(server: server)
+            return false
+        }
+        let snapshot = RefreshCookieSnapshot(
+            value: cookie.value,
+            domain: cookie.domain,
+            path: cookie.path,
+            expiresAt: cookie.expiresDate,
+            secure: cookie.isSecure
+        )
+        try refreshCookieStore.save(snapshot, for: url, server: server)
+        return true
+    }
+
+    private func migrateLegacySharedCookies() {
+        guard let refreshCookieStore, let host = baseURLProvider().host?.lowercased() else { return }
+        let baseURL = baseURLProvider()
+        let sharedStorage = HTTPCookieStorage.shared
+        for cookie in sharedStorage.cookies ?? [] where cookie.name == RefreshCookieStore.cookieName {
+            let cookieDomain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            guard cookieDomain == host || host.hasSuffix("." + cookieDomain) else { continue }
+            if !cookie.value.isEmpty, (cookie.expiresDate?.timeIntervalSinceNow ?? 0) > 0 {
+                let snapshot = RefreshCookieSnapshot(
+                    value: cookie.value,
+                    domain: cookie.domain,
+                    path: cookie.path,
+                    expiresAt: cookie.expiresDate,
+                    secure: cookie.isSecure
+                )
+                let server = ServerConfigurationStore.canonicalServerString(for: baseURL)
+                guard (try? refreshCookieStore.save(snapshot, for: baseURL, server: server)) != nil else { continue }
+            }
+            sharedStorage.deleteCookie(cookie)
+        }
     }
 
     private func notifyAuthenticationFailure(sessionVersion: Int) async {
@@ -296,8 +373,8 @@ final class HTTPClient: @unchecked Sendable {
         )
     }
 
-    private func makeURL(path: String, query: [URLQueryItem]) throws -> URL {
-        let baseURL = baseURLProvider()
+    private func makeURL(path: String, query: [URLQueryItem], baseURL explicitBaseURL: URL? = nil) throws -> URL {
+        let baseURL = explicitBaseURL ?? baseURLProvider()
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             throw AppError.invalidServerURL
         }

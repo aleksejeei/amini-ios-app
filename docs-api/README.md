@@ -1,8 +1,8 @@
 # Backend contract snapshot
 
-Source: https://github.com/aleksejeei/amini_backend/tree/fd7016d56c632d607ecf7dcbaabb0c25e81a5760/docs
+Source: https://github.com/aleksejeei/amini_backend/tree/6562365e067198f5f4b60d189d2b493a35fff853/docs
 
-Branch at snapshot: `beta`. Commit: `fd7016d56c632d607ecf7dcbaabb0c25e81a5760`.
+Branch at snapshot: `beta`. Commit: `6562365e067198f5f4b60d189d2b493a35fff853`.
 The files under `routes/`, `websocket.md`, `encryption.md`,
 `e2ee-vectors.json`, and `ios-review.md` are byte-for-byte copies of the
 backend documentation. `ios-review.md` describes an earlier client revision;

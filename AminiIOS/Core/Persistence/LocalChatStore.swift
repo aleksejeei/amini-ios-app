@@ -2,11 +2,13 @@ import Foundation
 
 actor LocalChatStore {
     private let fileManager: FileManager
+    private let fileCrypto: LocalCacheCrypto
     private var fileURL: URL
     private let accountsDirectory: URL
 
-    init(fileManager: FileManager = .default) {
+    init(fileManager: FileManager = .default, fileCrypto: LocalCacheCrypto = LocalCacheCrypto()) {
         self.fileManager = fileManager
+        self.fileCrypto = fileCrypto
         let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fileManager.temporaryDirectory
         let directory = base.appendingPathComponent("Amini", isDirectory: true)
@@ -14,6 +16,7 @@ actor LocalChatStore {
         try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         try? fileManager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: directory.path)
         fileURL = directory.appendingPathComponent("chats.json")
+        Self.encryptPlaintextCacheFile(at: fileURL, fileCrypto: fileCrypto)
     }
 
     func activate(_ scope: StorageScope) throws {
@@ -21,12 +24,17 @@ actor LocalChatStore {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         try fileManager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: directory.path)
         fileURL = directory.appendingPathComponent("chats.json")
+        Self.encryptPlaintextCacheFile(at: fileURL, fileCrypto: fileCrypto)
     }
 
     func load() -> [Chat] {
-        guard let data = try? Data(contentsOf: fileURL),
+        guard let storedData = try? Data(contentsOf: fileURL),
+              let data = decryptedData(storedData),
               let chats = try? JSONDecoder.amini.decode([Chat].self, from: data) else {
             return []
+        }
+        if !LocalCacheCrypto.isEncrypted(storedData) {
+            try? saveDurably(chats)
         }
         return sort(chats)
     }
@@ -40,12 +48,31 @@ actor LocalChatStore {
     }
 
     func saveDurably(_ chats: [Chat]) throws {
-        let data = try JSONEncoder.amini.encode(sort(chats))
+        let plaintext = try JSONEncoder.amini.encode(sort(chats))
+        let data = try fileCrypto.encrypt(plaintext, context: cacheContext)
         try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
     }
 
     func clear() {
         try? fileManager.removeItem(at: fileURL)
+    }
+
+    private var cacheContext: String {
+        "file/chats.json"
+    }
+
+    private func decryptedData(_ storedData: Data) -> Data? {
+        if LocalCacheCrypto.isEncrypted(storedData) {
+            return try? fileCrypto.decrypt(storedData, context: cacheContext)
+        }
+        return storedData
+    }
+
+    private static func encryptPlaintextCacheFile(at fileURL: URL, fileCrypto: LocalCacheCrypto) {
+        guard let storedData = try? Data(contentsOf: fileURL),
+              !LocalCacheCrypto.isEncrypted(storedData) else { return }
+        let encrypted = try? fileCrypto.encrypt(storedData, context: "file/chats.json")
+        try? encrypted?.write(to: fileURL, options: [.atomic, .completeFileProtection])
     }
 
     private func sort(_ chats: [Chat]) -> [Chat] {

@@ -58,6 +58,30 @@ final class LocalMessageStoreTests: XCTestCase {
         XCTAssertEqual(messages[0].clientMessageID, lowercaseID)
         XCTAssertEqual(messages[0].status, .sent)
         XCTAssertEqual(messages[0].text, "Локальный текст")
+        let migratedRawData = try Data(contentsOf: directory.appendingPathComponent("chat.json"))
+        XCTAssertTrue(LocalCacheCrypto.isEncrypted(migratedRawData))
+    }
+
+    func testPersistedMessageCacheIsEncryptedAtRest() async throws {
+        let directory = makeTemporaryDirectory()
+        let crypto = LocalCacheCrypto(
+            keychain: KeychainStore(service: "amini-message-cache-tests-\(UUID().uuidString)"),
+            keyIdentifier: "cache-key"
+        )
+        let store = LocalMessageStore(rootDirectory: directory, fileCrypto: crypto)
+        let secretText = "Секретный текст кэша"
+        await store.upsert(makeMessage(
+            id: "local-message",
+            clientMessageID: "4cb12fe3-a77b-4522-a588-2ccb49581f06",
+            text: secretText,
+            status: .sending
+        ))
+
+        let rawData = try Data(contentsOf: directory.appendingPathComponent("chat.json"))
+        XCTAssertTrue(LocalCacheCrypto.isEncrypted(rawData))
+        XCTAssertNil(rawData.range(of: Data(secretText.utf8)))
+        let messages = await store.messages(chatID: "chat")
+        XCTAssertEqual(messages.first?.text, secretText)
     }
 
     func testOutgoingEchoMigratesLegacyPendingMessageAcrossChatIDs() async throws {

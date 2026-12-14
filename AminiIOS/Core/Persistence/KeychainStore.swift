@@ -47,7 +47,12 @@ final class KeychainStore: @unchecked Sendable {
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
         let status = SecItemAdd(query as CFDictionary, nil)
-        if status == errSecSuccess { return }
+        if status == errSecSuccess {
+            guard try readData(forKey: key) == value else {
+                throw DeviceKeyError.operationFailed("Keychain write verification failed")
+            }
+            return
+        }
         guard status == errSecDuplicateItem else {
             throw DeviceKeyError.operationFailed("Keychain error \(status)")
         }
@@ -57,6 +62,10 @@ final class KeychainStore: @unchecked Sendable {
     }
 
     func setData(_ data: Data, forKey key: String) {
+        try? setDataDurably(data, forKey: key)
+    }
+
+    func setDataDurably(_ data: Data, forKey key: String) throws {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -67,10 +76,23 @@ final class KeychainStore: @unchecked Sendable {
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
         let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
-        if status == errSecItemNotFound {
-            var insert = query
-            insert.merge(attributes) { _, new in new }
-            _ = SecItemAdd(insert as CFDictionary, nil)
+        if status == errSecSuccess {
+            guard try readData(forKey: key) == data else {
+                throw DeviceKeyError.operationFailed("Keychain write verification failed")
+            }
+            return
+        }
+        guard status == errSecItemNotFound else {
+            throw DeviceKeyError.operationFailed("Keychain error \(status)")
+        }
+        var insert = query
+        insert.merge(attributes) { _, new in new }
+        let insertStatus = SecItemAdd(insert as CFDictionary, nil)
+        guard insertStatus == errSecSuccess else {
+            throw DeviceKeyError.operationFailed("Keychain error \(insertStatus)")
+        }
+        guard try readData(forKey: key) == data else {
+            throw DeviceKeyError.operationFailed("Keychain write verification failed")
         }
     }
 

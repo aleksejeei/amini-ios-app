@@ -68,8 +68,9 @@ enum KeyBackupCrypto {
 
     private static func randomBytes(_ count: Int) throws -> Data {
         var result = Data(count: count)
-        let status = result.withUnsafeMutableBytes {
-            SecRandomCopyBytes(kSecRandomDefault, count, $0.baseAddress!)
+        let status = result.withUnsafeMutableBytes { buffer -> OSStatus in
+            guard let baseAddress = buffer.baseAddress else { return errSecParam }
+            return SecRandomCopyBytes(kSecRandomDefault, count, baseAddress)
         }
         guard status == errSecSuccess else { throw MessageCryptoError.invalidKey }
         return result

@@ -2,11 +2,14 @@ import Foundation
 
 actor LocalMessageStore {
     private let fileManager: FileManager
+    private let fileCrypto: LocalCacheCrypto
     private var rootDirectory: URL
     private let accountsDirectory: URL?
 
-    init(fileManager: FileManager = .default, rootDirectory customRootDirectory: URL? = nil) {
+    init(fileManager: FileManager = .default, rootDirectory customRootDirectory: URL? = nil,
+         fileCrypto: LocalCacheCrypto = LocalCacheCrypto()) {
         self.fileManager = fileManager
+        self.fileCrypto = fileCrypto
         if let customRootDirectory {
             rootDirectory = customRootDirectory
             accountsDirectory = nil
@@ -18,6 +21,7 @@ actor LocalMessageStore {
         }
         try? fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
         try? fileManager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: rootDirectory.path)
+        Self.encryptPlaintextCacheFiles(in: rootDirectory, fileManager: fileManager, fileCrypto: fileCrypto)
     }
 
     func activate(_ scope: StorageScope) throws {
@@ -27,16 +31,18 @@ actor LocalMessageStore {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         try fileManager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: directory.path)
         rootDirectory = directory
+        Self.encryptPlaintextCacheFiles(in: rootDirectory, fileManager: fileManager, fileCrypto: fileCrypto)
     }
 
     func messages(chatID: String) -> [Message] {
         let url = fileURL(chatID: chatID)
-        guard let data = try? Data(contentsOf: url),
+        guard let storedData = try? Data(contentsOf: url),
+              let data = decryptedData(storedData, context: context(for: url)),
               let storedMessages = try? JSONDecoder.amini.decode([Message].self, from: data) else {
             return []
         }
         let normalized = normalizeAndDeduplicate(storedMessages)
-        if normalized.changed {
+        if normalized.changed || !LocalCacheCrypto.isEncrypted(storedData) {
             save(sorted(normalized.messages), chatID: chatID)
         }
         return sorted(normalized.messages)
@@ -163,14 +169,21 @@ actor LocalMessageStore {
     func savedEnvelope(clientMessageID: String) throws -> Data? {
         let url = try envelopeURL(clientMessageID)
         do {
-            return try Data(contentsOf: url)
+            let storedData = try Data(contentsOf: url)
+            guard let plaintext = decryptedData(storedData, context: context(for: url)) else { return nil }
+            if !LocalCacheCrypto.isEncrypted(storedData) {
+                try? saveEnvelope(plaintext, clientMessageID: clientMessageID)
+            }
+            return plaintext
         } catch CocoaError.fileReadNoSuchFile {
             return nil
         }
     }
 
     func saveEnvelope(_ data: Data, clientMessageID: String) throws {
-        try data.write(to: envelopeURL(clientMessageID), options: [.atomic, .completeFileProtection])
+        let url = try envelopeURL(clientMessageID)
+        let encrypted = try fileCrypto.encrypt(data, context: context(for: url))
+        try encrypted.write(to: url, options: [.atomic, .completeFileProtection])
     }
 
     func removeEnvelope(clientMessageID: String) throws {
@@ -292,8 +305,31 @@ actor LocalMessageStore {
     }
 
     private func persist(_ messages: [Message], chatID: String) throws {
-        let data = try JSONEncoder.amini.encode(messages)
-        try data.write(to: fileURL(chatID: chatID), options: [.atomic, .completeFileProtection])
+        let plaintext = try JSONEncoder.amini.encode(messages)
+        let url = fileURL(chatID: chatID)
+        let data = try fileCrypto.encrypt(plaintext, context: context(for: url))
+        try data.write(to: url, options: [.atomic, .completeFileProtection])
+    }
+
+    private func decryptedData(_ storedData: Data, context: String) -> Data? {
+        if LocalCacheCrypto.isEncrypted(storedData) {
+            return try? fileCrypto.decrypt(storedData, context: context)
+        }
+        return storedData
+    }
+
+    private func context(for url: URL) -> String {
+        "file/\(url.lastPathComponent)"
+    }
+
+    private static func encryptPlaintextCacheFiles(in rootDirectory: URL, fileManager: FileManager, fileCrypto: LocalCacheCrypto) {
+        let files = (try? fileManager.contentsOfDirectory(at: rootDirectory, includingPropertiesForKeys: nil)) ?? []
+        for file in files where ["json", "envelope"].contains(file.pathExtension) {
+            guard let storedData = try? Data(contentsOf: file),
+                  !LocalCacheCrypto.isEncrypted(storedData),
+                  let encrypted = try? fileCrypto.encrypt(storedData, context: "file/\(file.lastPathComponent)") else { continue }
+            try? encrypted.write(to: file, options: [.atomic, .completeFileProtection])
+        }
     }
 
     private func messageFiles() -> [URL] {

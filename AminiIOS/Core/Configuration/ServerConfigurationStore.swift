@@ -23,11 +23,15 @@ final class ServerConfigurationStore: @unchecked Sendable {
             return Self.canonicalURL(for: url)
         }
 
-        return URL(string: "https://api.cdnfolder.ru")!
+        return Self.productionBaseURL()
     }
 
     var baseURLString: String {
         Self.canonicalString(for: baseURL)
+    }
+
+    static func canonicalServerString(for url: URL) -> String {
+        canonicalString(for: url)
     }
 
     func setBaseURL(_ string: String) throws {
@@ -41,6 +45,16 @@ final class ServerConfigurationStore: @unchecked Sendable {
         lock.lock()
         defaults.set(Self.canonicalString(for: url), forKey: Self.userDefaultsKey)
         lock.unlock()
+    }
+
+    private static func productionBaseURL() -> URL {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "api.cdnfolder.ru"
+        guard let url = components.url else {
+            preconditionFailure("The bundled production server URL must be valid")
+        }
+        return url
     }
 
     private static func canonicalURL(for url: URL) -> URL {

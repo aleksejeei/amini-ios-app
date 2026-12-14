@@ -123,6 +123,58 @@ final class HTTPClientContractTests: XCTestCase {
         try? FileManager.default.removeItem(at: url)
     }
 
+    func testRefreshCookieIsCapturedInKeychainAndSentBack() async throws {
+        let suiteName = "amini-http-cookie-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let serverStore = ServerConfigurationStore(defaults: defaults)
+        try serverStore.setBaseURL("https://example.invalid")
+        let cookieStore = RefreshCookieStore(
+            keychain: KeychainStore(service: "amini-http-cookie-keychain-\(UUID().uuidString)"),
+            serverProvider: { serverStore.baseURLString }
+        )
+        defer { cookieStore.clear() }
+
+        var requestCount = 0
+        ContractURLProtocol.handler = { request in
+            requestCount += 1
+            XCTAssertEqual(request.url?.path, "/auth/refresh")
+            if requestCount == 1 {
+                XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+                ContractURLProtocol.responseHeaderFields = [
+                    "Set-Cookie": "amini_refresh=first-opaque-value; Path=/auth/refresh; Expires=Thu, 01 Jan 2099 00:00:00 GMT; HttpOnly; Secure"
+                ]
+            } else {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Cookie"), "amini_refresh=first-opaque-value")
+                ContractURLProtocol.responseHeaderFields = [
+                    "Set-Cookie": "amini_refresh=rotated-opaque-value; Path=/auth/refresh; Expires=Thu, 01 Jan 2099 00:00:00 GMT; HttpOnly; Secure"
+                ]
+            }
+            return (200, Data(#"{"access_token":"new-access","token_type":"Bearer","expires_in":899}"#.utf8))
+        }
+        defer {
+            ContractURLProtocol.handler = nil
+            ContractURLProtocol.responseHeaderFields = [:]
+        }
+
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ContractURLProtocol.self]
+        let urlSession = URLSession(configuration: configuration)
+        let sessionStore = SessionStore()
+        let client = HTTPClient(
+            baseURLProvider: { URL(string: "https://example.invalid")! },
+            tokenStore: sessionStore,
+            session: urlSession,
+            refreshCookieStore: cookieStore
+        )
+
+        _ = try await AuthAPI(http: client).refresh()
+        _ = try await AuthAPI(http: client).refresh()
+
+        XCTAssertEqual(requestCount, 2)
+        XCTAssertEqual(cookieStore.loadSnapshot()?.value, "rotated-opaque-value")
+    }
+
     private func makeClient(
         handler: @escaping (URLRequest) throws -> (Int, Data)
     ) async -> (HTTPClient, SessionStore) {
@@ -144,6 +196,7 @@ final class HTTPClientContractTests: XCTestCase {
 
 private final class ContractURLProtocol: URLProtocol {
     static var handler: ((URLRequest) throws -> (Int, Data))?
+    static var responseHeaderFields: [String: String] = [:]
 
     static func bodyData(from request: URLRequest) -> Data? {
         if let body = request.httpBody { return body }
@@ -168,7 +221,7 @@ private final class ContractURLProtocol: URLProtocol {
         do {
             let (status, data) = try Self.handler?(request) ?? (500, Data())
             let response = HTTPURLResponse(url: request.url!, statusCode: status,
-                                           httpVersion: "HTTP/1.1", headerFields: nil)!
+                                           httpVersion: "HTTP/1.1", headerFields: Self.responseHeaderFields)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)
             client?.urlProtocolDidFinishLoading(self)

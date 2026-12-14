@@ -38,7 +38,12 @@ final class AppContainer: ObservableObject {
         let profileStore = CachedProfileStore(keychain: keychain, serverStore: serverStore)
         let deviceKeyManager = DeviceKeyManager()
         let deviceName = "\(UIDevice.current.model), iOS \(UIDevice.current.systemVersion)"
-        let httpClient = HTTPClient(baseURLProvider: { serverStore.baseURL }, tokenStore: sessionStore)
+        let refreshCookieStore = RefreshCookieStore(keychain: keychain, serverProvider: { serverStore.baseURLString })
+        let httpClient = HTTPClient(
+            baseURLProvider: { serverStore.baseURL },
+            tokenStore: sessionStore,
+            refreshCookieStore: refreshCookieStore
+        )
         let authAPI = AuthAPI(http: httpClient)
         let userAPI = UserAPI(http: httpClient)
         let chatAPI = ChatAPI(http: httpClient)
@@ -84,8 +89,9 @@ final class AppContainer: ObservableObject {
         )
 
         let crypto = MessageCrypto(deviceKeyManager: deviceKeyManager)
-        let localMessageStore = LocalMessageStore()
-        let localChatStore = LocalChatStore()
+        let localCacheCrypto = LocalCacheCrypto(keychain: keychain)
+        let localMessageStore = LocalMessageStore(fileCrypto: localCacheCrypto)
+        let localChatStore = LocalChatStore(fileCrypto: localCacheCrypto)
         let syncStateStore = SyncStateStore()
         let messageRepository = MessageRepositoryImpl(
             chatAPI: chatAPI,
