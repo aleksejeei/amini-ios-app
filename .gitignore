@@ -19,3 +19,8 @@ xcuserdata/
 # Python helper-script caches
 __pycache__/
 *.pyc
+
+# xtool / SwiftPM build outputs
+/.build/
+/xtool/
+/.bsp/

@@ -21,7 +21,7 @@
 
 ## Требования
 
-- macOS с Xcode 16+;
+- macOS с Xcode 16+ для сборки через Xcode, либо Linux/WSL со Swift 6.4 и xtool 2.x для локальной кросс-сборки;
 - iOS 16+ на устройстве/симуляторе;
 - backend Amini, доступный по HTTP/HTTPS.
 
@@ -41,6 +41,25 @@ API_BASE_URL="http://127.0.0.1:8000" ./scripts/build-ipa.sh
 ```
 
 Также адрес можно один раз изменить на экране входа через «Изменить сервер». Для сборки на физическое устройство `localhost`/`127.0.0.1` не подходит: используйте HTTPS backend или адрес сервера в локальной сети.
+
+## Локальная сборка через xtool на Linux/WSL
+
+Репозиторий дополнительно содержит SwiftPM/xtool-конфигурацию (`Package.swift`, `xtool.yml`, `XToolInfo.plist`). Основная CI-сборка по-прежнему использует XcodeGen и `xcodebuild`; xtool не заменяет её, а даёт локальный способ собрать приложение без macOS.
+
+1. Установите Swift 6.4, `zip` и xtool 2.x. Используйте официальный релиз/AppImage xtool: если при запуске возникает crash про `SwiftBuild_SWBAndroidPlatform`, установленный пакет не содержит необходимые SwiftBuild resource bundles.
+2. Скачайте Xcode 27.1 `.xip` с Apple Developer и установите Darwin SDK:
+
+   ```bash
+   xtool sdk install /path/to/Xcode.xip --slim
+   ```
+
+3. Из корня репозитория выполните:
+
+   ```bash
+   xtool dev build --configuration release --ipa
+   ```
+
+IPA появится как `xtool/Amini.ipa`. Этот файл предназначен для последующей переподписи бесплатным Apple-сертификатом/сайдлоадером. xtool 2.x может добавить ad-hoc signature даже без `--sign`: это не Apple development/distribution подпись, а `.mobileprovision` в IPA отсутствует. Строго unsigned artifact без `_CodeSignature` по-прежнему собирается в GitHub Actions.
 
 ## GitHub Actions
 
