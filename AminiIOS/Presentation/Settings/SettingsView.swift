@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var recoveryPassword = ""
     @State private var backupForRecovery: KeyBackupInfo?
     @State private var backupPendingDeletion: KeyBackupInfo?
+    @State private var showsRevokedDevices = false
 
     init(viewModel: SettingsViewModel) {
         _viewModel = StateObject(wrappedValue: viewModel)
@@ -206,52 +207,83 @@ struct SettingsView: View {
     }
 
     private var devicesSection: some View {
-        Section("Устройства") {
+        let activeDevices = viewModel.state.devices.filter { !$0.isRevoked }
+        let revokedDevices = viewModel.state.devices.filter { $0.isRevoked }
+
+        return Section("Устройства") {
             if viewModel.state.devices.isEmpty && !viewModel.state.isLoading {
                 Text("Список устройств пока недоступен")
                     .foregroundStyle(.secondary)
+            } else if activeDevices.isEmpty && !viewModel.state.isLoading {
+                Text("Нет активных устройств")
+                    .foregroundStyle(.secondary)
             }
-            ForEach(viewModel.state.devices) { device in
-                HStack(spacing: 12) {
-                    Image(systemName: device.isRevoked ? "iphone.slash" : "iphone")
-                        .foregroundStyle(device.isRevoked ? Color.red : Color.accentColor)
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
-                            Text(device.name)
-                                .font(.headline)
-                            if device.id == viewModel.state.currentDeviceID {
-                                Text("это устройство")
-                                    .font(.caption2)
-                                    .foregroundStyle(.green)
-                            }
-                        }
-                        if let fingerprint = device.fingerprint, !fingerprint.isEmpty {
-                            Text(fingerprint)
-                                .textSelection(.enabled)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                        }
-                        if device.isRevoked {
-                            Text("отозвано")
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        }
+            ForEach(activeDevices) { device in
+                deviceRow(device)
+            }
+            if !revokedDevices.isEmpty {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        showsRevokedDevices.toggle()
                     }
-                    Spacer()
-                    if !device.isRevoked {
-                        VStack(alignment: .trailing, spacing: 6) {
-                            Button("Переименовать") {
-                                deviceRenameText = device.name
-                                devicePendingRename = device
-                            }
-                            Button("Отозвать") {
-                                devicePendingRevocation = device
-                            }
-                            .foregroundStyle(.red)
-                        }
-                        .font(.caption)
+                } label: {
+                    HStack {
+                        Text(showsRevokedDevices ? "Скрыть отозванные" : "Показать отозванные (\(revokedDevices.count))")
+                        Spacer()
+                        Image(systemName: showsRevokedDevices ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
                     }
                 }
+                .font(.footnote)
+                if showsRevokedDevices {
+                    ForEach(revokedDevices) { device in
+                        deviceRow(device)
+                    }
+                }
+            }
+        }
+    }
+
+    private func deviceRow(_ device: Device) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: device.isRevoked ? "iphone.slash" : "iphone")
+                .foregroundStyle(device.isRevoked ? Color.red : Color.accentColor)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(device.name)
+                        .font(.headline)
+                    if device.id == viewModel.state.currentDeviceID {
+                        Text("это устройство")
+                            .font(.caption2)
+                            .foregroundStyle(.green)
+                    }
+                }
+                if let fingerprint = device.fingerprint, !fingerprint.isEmpty {
+                    Text(fingerprint)
+                        .textSelection(.enabled)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+                if device.isRevoked {
+                    Text("отозвано")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+            Spacer()
+            if !device.isRevoked {
+                VStack(alignment: .trailing, spacing: 6) {
+                    Button("Переименовать") {
+                        deviceRenameText = device.name
+                        devicePendingRename = device
+                    }
+                    Button("Отозвать") {
+                        devicePendingRevocation = device
+                    }
+                    .foregroundStyle(.red)
+                }
+                .font(.caption)
             }
         }
     }
