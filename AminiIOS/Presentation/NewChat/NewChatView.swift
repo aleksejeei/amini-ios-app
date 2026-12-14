@@ -62,7 +62,6 @@ struct NewChatView: View {
                                 .fontWeight(.semibold)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(viewModel.state.isCreatingGroup)

@@ -114,10 +114,8 @@ struct AuthView: View {
                         .fontWeight(.semibold)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 15)
             }
             .buttonStyle(.borderedProminent)
-            .controlSize(.large)
             .disabled(viewModel.state.isLoading)
 
             Button(viewModel.state.showsServerSettings ? "Скрыть сервер" : "Изменить сервер") {

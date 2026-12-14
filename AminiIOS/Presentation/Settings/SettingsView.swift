@@ -301,7 +301,7 @@ struct SettingsView: View {
             Text("Сессия")
         }
 
-        Section("Опасная зона") {
+        Section {
             Button(role: .destructive) {
                 showsDeleteAccountConfirmation = true
             } label: {
@@ -314,6 +314,11 @@ struct SettingsView: View {
                 }
             }
             .disabled(viewModel.state.isDeletingAccount)
+        } header: {
+            Text("Опасная зона")
+        } footer: {
+            Color.clear
+                .frame(height: 72)
         }
     }
 
