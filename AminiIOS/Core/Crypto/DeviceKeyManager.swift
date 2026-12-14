@@ -174,7 +174,10 @@ final class DeviceKeyManager: @unchecked Sendable {
             throw DeviceKeyError.operationFailed("Keychain error \(status)")
         }
         guard let item else { return nil }
-        return item as SecKey
+        guard CFGetTypeID(item) == SecKeyGetTypeID() else {
+            throw DeviceKeyError.operationFailed("Keychain returned an unexpected key item")
+        }
+        return unsafeBitCast(item, to: SecKey.self)
     }
 
     private func applicationTag(deviceID: String) -> Data {
