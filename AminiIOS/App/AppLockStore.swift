@@ -158,6 +158,11 @@ final class AppLockStore: ObservableObject {
         state.lockoutUntil = nil
     }
 
+    func verifyCurrentPasscode(_ passcode: String) throws {
+        guard state.isEnabled else { throw AppLockError.passcodeNotEnabled }
+        try validate(passcode: passcode)
+    }
+
     func changePasscode(currentPasscode: String, newPasscode: String) throws {
         guard state.isEnabled else { throw AppLockError.passcodeNotEnabled }
         guard AppLockFormat.isValid(newPasscode) else { throw AppLockError.invalidPasscodeFormat }

@@ -8,19 +8,15 @@ struct SettingsView: View {
     @EnvironmentObject private var appLockStore: AppLockStore
     @StateObject private var viewModel: SettingsViewModel
     @State private var showsPasswordSheet = false
-    @State private var devicePendingRevocation: Device?
     @State private var devicePendingRename: Device?
     @State private var deviceRenameText = ""
-    @State private var showsLogoutConfirmation = false
-    @State private var showsDeleteAccountConfirmation = false
     @State private var showsBackupSheet = false
     @State private var backupPassword = ""
     @State private var recoveryPassword = ""
     @State private var backupForRecovery: KeyBackupInfo?
-    @State private var backupPendingDeletion: KeyBackupInfo?
     @State private var showsRevokedDevices = false
     @State private var appLockSheetMode: AppLockSettingsMode?
-    @State private var showsAppLockActions = false
+    @State private var bottomActionSheet: BottomActionSheetModel?
 
     init(viewModel: SettingsViewModel) {
         _viewModel = StateObject(wrappedValue: viewModel)
@@ -65,22 +61,13 @@ struct SettingsView: View {
                 .liquidGlassNavigationBar()
             }
         }
-        .sheet(isPresented: Binding(
+        .fullScreenCover(isPresented: Binding(
             get: { appLockSheetMode != nil },
             set: { if !$0 { appLockSheetMode = nil } }
         )) {
             if let appLockSheetMode {
                 AppLockSettingsSheet(mode: appLockSheetMode)
             }
-        }
-        .confirmationDialog("Код-пароль", isPresented: $showsAppLockActions) {
-            Button("Изменить код-пароль") {
-                appLockSheetMode = .change
-            }
-            Button("Отключить код-пароль", role: .destructive) {
-                appLockSheetMode = .disable
-            }
-            Button("Отмена", role: .cancel) {}
         }
         .sheet(item: $backupForRecovery, onDismiss: { recoveryPassword = "" }) { backup in
             NavigationStack {
@@ -100,47 +87,12 @@ struct SettingsView: View {
                 .liquidGlassNavigationBar()
             }
         }
-        .confirmationDialog("Удалить резервную копию?", isPresented: Binding(
-            get: { backupPendingDeletion != nil },
-            set: { if !$0 { backupPendingDeletion = nil } }
-        )) {
-            Button("Удалить копию", role: .destructive) {
-                if let backup = backupPendingDeletion {
-                    viewModel.send(.deleteBackup(backup.deviceID))
-                }
-                backupPendingDeletion = nil
-            }
-        } message: {
-            Text("Доступ к старой истории на новом устройстве может быть утрачен.")
-        }
         .sheet(isPresented: Binding(
             get: { viewModel.state.exportURL != nil },
             set: { if !$0 { viewModel.send(.dismissExport) } }
         )) {
             if let url = viewModel.state.exportURL {
                 ExportShareSheet(fileURL: url)
-            }
-        }
-        .confirmationDialog(
-            "Отозвать устройство?",
-            isPresented: Binding(
-                get: { devicePendingRevocation != nil },
-                set: { if !$0 { devicePendingRevocation = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Отозвать", role: .destructive) {
-                if let device = devicePendingRevocation {
-                    viewModel.send(.revokeDevice(device))
-                }
-                devicePendingRevocation = nil
-            }
-            Button("Отмена", role: .cancel) {
-                devicePendingRevocation = nil
-            }
-        } message: {
-            if let device = devicePendingRevocation {
-                Text("«\(device.name)» потеряет доступ к аккаунту. Это действие нельзя отменить.")
             }
         }
         .alert("Имя устройства", isPresented: Binding(
@@ -158,22 +110,7 @@ struct SettingsView: View {
                 devicePendingRename = nil
             }
         }
-        .confirmationDialog("Выйти из аккаунта?", isPresented: $showsLogoutConfirmation, titleVisibility: .visible) {
-            Button("Выйти", role: .destructive) {
-                viewModel.send(.logout)
-            }
-            Button("Отмена", role: .cancel) {}
-        } message: {
-            Text("На этом устройстве будут удалены локальные копии сообщений, включая неотправленные.")
-        }
-        .confirmationDialog("Удалить аккаунт навсегда?", isPresented: $showsDeleteAccountConfirmation, titleVisibility: .visible) {
-            Button("Удалить навсегда", role: .destructive) {
-                viewModel.send(.deleteAccount)
-            }
-            Button("Отмена", role: .cancel) {}
-        } message: {
-            Text("Аккаунт будет анонимизирован, устройства и сессии отозваны. Это действие необратимо.")
-        }
+        .bottomActionSheet(item: $bottomActionSheet)
     }
 
     private var accountSection: some View {
@@ -215,7 +152,17 @@ struct SettingsView: View {
         Section("Безопасность") {
             Button {
                 if appLockStore.state.isEnabled {
-                    showsAppLockActions = true
+                    bottomActionSheet = BottomActionSheetModel(
+                        title: "Код-пароль",
+                        actions: [
+                            .init("Изменить код-пароль") {
+                                self.appLockSheetMode = .change
+                            },
+                            .init("Отключить код-пароль", role: .destructive) {
+                                self.appLockSheetMode = .disable
+                            }
+                        ]
+                    )
                 } else {
                     appLockSheetMode = .setup
                 }
@@ -316,7 +263,15 @@ struct SettingsView: View {
                         devicePendingRename = device
                     }
                     Button("Отозвать") {
-                        devicePendingRevocation = device
+                        bottomActionSheet = BottomActionSheetModel(
+                            title: "Отозвать устройство?",
+                            message: "«\(device.name)» потеряет доступ к аккаунту. Это действие нельзя отменить.",
+                            actions: [
+                                .init("Отозвать", role: .destructive) {
+                                    self.viewModel.send(.revokeDevice(device))
+                                }
+                            ]
+                        )
                     }
                     .foregroundStyle(.red)
                 }
@@ -340,8 +295,18 @@ struct SettingsView: View {
                             Button("Восстановить") { backupForRecovery = backup }
                                 .disabled(viewModel.state.isProcessingBackup)
                         }
-                        Button("Удалить копию", role: .destructive) { backupPendingDeletion = backup }
-                            .disabled(viewModel.state.isProcessingBackup)
+                        Button("Удалить копию", role: .destructive) {
+                            bottomActionSheet = BottomActionSheetModel(
+                                title: "Удалить резервную копию?",
+                                message: "Доступ к старой истории на новом устройстве может быть утрачен.",
+                                actions: [
+                                    .init("Удалить копию", role: .destructive) {
+                                        self.viewModel.send(.deleteBackup(backup.deviceID))
+                                    }
+                                ]
+                            )
+                        }
+                        .disabled(viewModel.state.isProcessingBackup)
                     }
                     .buttonStyle(.borderless)
                 }
@@ -361,7 +326,15 @@ struct SettingsView: View {
                     .foregroundStyle(.red)
             }
             Button(role: .destructive) {
-                showsLogoutConfirmation = true
+                bottomActionSheet = BottomActionSheetModel(
+                    title: "Выйти из аккаунта?",
+                    message: "На этом устройстве будут удалены локальные копии сообщений, включая неотправленные.",
+                    actions: [
+                        .init("Выйти", role: .destructive) {
+                            self.viewModel.send(.logout)
+                        }
+                    ]
+                )
             } label: {
                 Text("Выйти")
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -372,7 +345,15 @@ struct SettingsView: View {
 
         Section {
             Button(role: .destructive) {
-                showsDeleteAccountConfirmation = true
+                bottomActionSheet = BottomActionSheetModel(
+                    title: "Удалить аккаунт навсегда?",
+                    message: "Аккаунт будет анонимизирован, устройства и сессии отозваны. Это действие необратимо.",
+                    actions: [
+                        .init("Удалить навсегда", role: .destructive) {
+                            self.viewModel.send(.deleteAccount)
+                        }
+                    ]
+                )
             } label: {
                 HStack {
                     if viewModel.state.isDeletingAccount {

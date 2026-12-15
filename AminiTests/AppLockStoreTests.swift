@@ -88,6 +88,7 @@ final class AppLockStoreTests: XCTestCase {
         let keychain = KeychainStore(service: "amini-applock-tests-\(UUID().uuidString)")
         let store = await AppLockStore(keychain: keychain)
         try await store.enable(passcode: "123456")
+        try await store.verifyCurrentPasscode("123456")
 
         do {
             try await store.changePasscode(currentPasscode: "000000", newPasscode: "654321")

@@ -106,7 +106,7 @@ struct GroupMembersView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model: GroupMembersViewModel
     @State private var query = ""
-    @State private var pendingRemoval: GroupMember?
+    @State private var bottomActionSheet: BottomActionSheetModel?
 
     init(model: GroupMembersViewModel) {
         _model = StateObject(wrappedValue: model)
@@ -130,13 +130,13 @@ struct GroupMembersView: View {
                                         Button(member.role == .admin ? "Сделать участником" : "Сделать администратором") {
                                             model.promote(member)
                                         }
-                                        Button("Исключить", role: .destructive) { pendingRemoval = member }
+                                        Button("Исключить", role: .destructive) { confirmRemoval(of: member) }
                                     } label: {
                                         Image(systemName: "ellipsis.circle")
                                     }
                                     .disabled(model.busy)
                                 } else if model.myRole == .admin, member.role == .member {
-                                    Button("Исключить", role: .destructive) { pendingRemoval = member }
+                                    Button("Исключить", role: .destructive) { confirmRemoval(of: member) }
                                         .disabled(model.busy)
                                 }
                             }
@@ -168,15 +168,19 @@ struct GroupMembersView: View {
                 }
             }
             .task { model.load() }
-            .confirmationDialog("Исключить участника?", isPresented: Binding(
-                get: { pendingRemoval != nil },
-                set: { if !$0 { pendingRemoval = nil } }
-            )) {
-                Button("Исключить", role: .destructive) {
-                    if let member = pendingRemoval { model.remove(member) }
-                    pendingRemoval = nil
-                }
-            }
+            .bottomActionSheet(item: $bottomActionSheet)
         }
+    }
+
+    private func confirmRemoval(of member: GroupMember) {
+        bottomActionSheet = BottomActionSheetModel(
+            title: "Исключить участника?",
+            message: "\(model.displayName(for: member)) будет удалён из группы.",
+            actions: [
+                .init("Исключить", role: .destructive) {
+                    self.model.remove(member)
+                }
+            ]
+        )
     }
 }

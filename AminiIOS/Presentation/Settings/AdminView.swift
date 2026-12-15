@@ -76,7 +76,7 @@ struct AdminView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model: AdminViewModel
     @State private var eventFilter = ""
-    @State private var pendingAction: (user: AdminUser, action: String)?
+    @State private var bottomActionSheet: BottomActionSheetModel?
 
     init(model: AdminViewModel) {
         _model = StateObject(wrappedValue: model)
@@ -98,9 +98,11 @@ struct AdminView: View {
                         if !model.isSelf(user) {
                             HStack {
                                 Button(user.status == "blocked" ? "Разблокировать" : "Заблокировать") {
-                                    pendingAction = (user, user.status == "blocked" ? "unblock" : "block")
+                                    confirmAction(for: user, action: user.status == "blocked" ? "unblock" : "block")
                                 }
-                                Button("Удалить", role: .destructive) { pendingAction = (user, "delete") }
+                                Button("Удалить", role: .destructive) {
+                                    confirmAction(for: user, action: "delete")
+                                }
                             }
                             .buttonStyle(.borderless)
                             .disabled(model.isWorking)
@@ -165,21 +167,20 @@ struct AdminView: View {
                 }
             }
         }
-        .confirmationDialog("Подтвердить действие для \(pendingAction?.user.username ?? "")?",
-                            isPresented: Binding(
-            get: { pendingAction != nil },
-            set: { if !$0 { pendingAction = nil } }
-        )) {
-            Button("Подтвердить", role: .destructive) {
-                if let action = pendingAction {
-                    model.changeStatus(action.user, action: action.action)
+        .bottomActionSheet(item: $bottomActionSheet)
+    }
+
+    private func confirmAction(for user: AdminUser, action: String) {
+        bottomActionSheet = BottomActionSheetModel(
+            title: "Подтвердить действие для \(user.username)?",
+            message: action == "delete"
+                ? "Удаление аккаунта необратимо."
+                : "Изменение статуса отзовёт активные сессии при блокировке.",
+            actions: [
+                .init("Подтвердить", role: action == "unblock" ? .normal : .destructive) {
+                    self.model.changeStatus(user, action: action)
                 }
-                pendingAction = nil
-            }
-        } message: {
-            Text(pendingAction?.action == "delete"
-                 ? "Удаление аккаунта необратимо."
-                 : "Изменение статуса отзовёт активные сессии при блокировке.")
-        }
+            ]
+        )
     }
 }
