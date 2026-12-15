@@ -172,6 +172,7 @@ struct ConversationView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(Color(.systemGroupedBackground))
             .overlay {
                 if viewModel.state.isLoading && viewModel.state.messages.isEmpty {
@@ -363,7 +364,7 @@ private struct MessageBubble: View {
     @State private var replyDragOffset: CGFloat = 0
 
     var body: some View {
-        ZStack(alignment: replyDragOffset < 0 ? .trailing : .leading) {
+        ZStack(alignment: .trailing) {
             replySwipeIndicator
             rowContent
                 .offset(x: replyDragOffset)
@@ -439,9 +440,11 @@ private struct MessageBubble: View {
                     }
                 }
             }
-            .simultaneousGesture(replyDragGesture)
             if !message.isOutgoing { Spacer(minLength: 40) }
         }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .simultaneousGesture(replyDragGesture)
     }
 
     private var replySwipeIndicator: some View {
@@ -450,8 +453,7 @@ private struct MessageBubble: View {
             .foregroundStyle(Color.accentColor)
             .opacity(min(Double(abs(replyDragOffset) / 52), 1))
             .scaleEffect(0.75 + min(abs(replyDragOffset) / 160, 0.25))
-            .padding(.leading, replyDragOffset < 0 ? 0 : 16)
-            .padding(.trailing, replyDragOffset < 0 ? 16 : 0)
+            .padding(.trailing, 16)
     }
 
     private var replyDragGesture: some Gesture {
@@ -460,14 +462,14 @@ private struct MessageBubble: View {
                 guard canReply else { return }
                 let horizontal = value.translation.width
                 let vertical = abs(value.translation.height)
-                guard abs(horizontal) > vertical else {
+                guard horizontal < 0, abs(horizontal) > vertical else {
                     replyDragOffset = 0
                     return
                 }
-                replyDragOffset = max(-72, min(horizontal * 0.6, 72))
+                replyDragOffset = max(horizontal * 0.6, -72)
             }
             .onEnded { value in
-                let shouldReply = canReply && abs(value.translation.width) > 64 && abs(value.translation.height) < 48
+                let shouldReply = canReply && value.translation.width < -64 && abs(value.translation.height) < 48
                 withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
                     replyDragOffset = 0
                 }
