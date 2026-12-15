@@ -15,6 +15,7 @@ struct ConversationView: View {
     @State private var highlightSequence = 0
 
     private let onBack: (() -> Void)?
+    private let messagesBottomAnchorID = "messages-bottom-anchor"
 
     init(viewModel: ConversationViewModel, onBack: (() -> Void)? = nil) {
         _viewModel = StateObject(wrappedValue: viewModel)
@@ -173,6 +174,12 @@ struct ConversationView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
+                .overlay(alignment: .bottom) {
+                    Color.clear
+                        .frame(height: 1)
+                        .id(messagesBottomAnchorID)
+                        .allowsHitTesting(false)
+                }
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Color(.systemGroupedBackground))
@@ -189,11 +196,12 @@ struct ConversationView: View {
                     }
                 }
             }
-            .onChange(of: viewModel.state.messages.count) { _ in
-                guard !viewModel.state.isLoadingOlder else { return }
-                guard let last = viewModel.state.messages.last else { return }
+            .task(id: viewModel.state.messages.last?.id) {
+                guard !viewModel.state.isLoadingOlder, viewModel.state.messages.last != nil else { return }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                guard !Task.isCancelled else { return }
                 withAnimation(.easeOut(duration: 0.15)) {
-                    proxy.scrollTo(last.id, anchor: .bottom)
+                    proxy.scrollTo(messagesBottomAnchorID, anchor: .bottom)
                 }
             }
         }
