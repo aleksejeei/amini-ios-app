@@ -29,7 +29,6 @@ struct LiquidGlassBackground: View {
     var shadowRadius: CGFloat = 18
     var shadowY: CGFloat = 8
     var darkOverlayOpacity: Double = 0
-    var usesSurfaceGradient = true
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -41,9 +40,7 @@ struct LiquidGlassBackground: View {
         shape
             .fill(material)
             .overlay {
-                if usesSurfaceGradient {
-                    shape.fill(surfaceGradient)
-                }
+                shape.fill(surfaceGradient)
             }
             .overlay {
                 if colorScheme == .dark && darkOverlayOpacity > 0 {

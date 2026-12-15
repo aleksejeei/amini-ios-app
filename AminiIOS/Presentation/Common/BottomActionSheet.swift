@@ -143,8 +143,7 @@ private struct BottomActionSheetPanel: View {
                 shadowOpacity: 0.24,
                 shadowRadius: 18,
                 shadowY: 8,
-                darkOverlayOpacity: 0.10,
-                usesSurfaceGradient: false
+                darkOverlayOpacity: 0.10
             )
         }
         .contentShape(shape)
