@@ -39,8 +39,8 @@ protocol MessageRepository: Sendable {
     func cachedMessages(chatID: String) async -> [Message]
     func history(chatID: String?, recipientID: String?, before: String?, limit: Int,
                  filter: MessageHistoryFilter?) async throws -> MessageHistoryPage
-    func sendText(_ text: String, chatID: String?, recipientID: String?) async throws -> Message
-    func sendFile(_ bytes: Data, name: String, mime: String, chatID: String) async throws -> Message
+    func sendText(_ text: String, chatID: String?, recipientID: String?, replyTo: MessageReplyReference?) async throws -> Message
+    func sendFile(_ bytes: Data, name: String, mime: String, chatID: String, replyTo: MessageReplyReference?) async throws -> Message
     func downloadFile(_ message: Message) async throws -> URL
     func retryFailed(messageID: String, chatID: String) async throws
     func keyTrustChanges(chatID: String) async -> [KeyTrustChange]

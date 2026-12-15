@@ -137,6 +137,37 @@ final class LocalMessageStoreTests: XCTestCase {
         XCTAssertEqual(messages[0].status, .sent)
     }
 
+    func testServerEchoPreservesReplyReferenceFromPendingMessage() async throws {
+        let directory = makeTemporaryDirectory()
+        let store = LocalMessageStore(rootDirectory: directory)
+        let clientMessageID = "4cb12fe3-a77b-4522-a588-2ccb49581f06"
+        let reply = MessageReplyReference(
+            messageID: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee0",
+            senderID: "11111111-1111-4111-8111-111111111111",
+            kind: .text,
+            preview: "Исходный фрагмент"
+        )
+        let local = makeMessage(
+            id: "local-\(clientMessageID)",
+            clientMessageID: clientMessageID,
+            text: "Ответ",
+            status: .sending,
+            replyTo: reply
+        )
+        await store.upsert(local)
+        let serverEcho = makeMessage(
+            id: "5c2cc9ca-b5cc-47c2-b522-e507cd7a5e11",
+            clientMessageID: clientMessageID,
+            text: nil,
+            status: .sent
+        )
+        await store.upsert(serverEcho)
+
+        let messages = await store.messages(chatID: "chat")
+        XCTAssertEqual(messages.count, 1)
+        XCTAssertEqual(messages[0].replyTo, reply)
+    }
+
     func testMessageInitializerPreservesAttachmentAndSenderDevice() {
         let attachment = FileAttachment(fileID: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee0",
                                         name: "note.txt", mime: "text/plain", size: 4,
@@ -219,7 +250,8 @@ final class LocalMessageStoreTests: XCTestCase {
         chatID: String = "chat",
         clientMessageID: String,
         text: String?,
-        status: MessageStatus
+        status: MessageStatus,
+        replyTo: MessageReplyReference? = nil
     ) -> Message {
         Message(
             id: id,
@@ -234,7 +266,8 @@ final class LocalMessageStoreTests: XCTestCase {
             status: status,
             isOutgoing: true,
             recipientID: "peer",
-            errorMessage: nil
+            errorMessage: nil,
+            replyTo: replyTo
         )
     }
 }

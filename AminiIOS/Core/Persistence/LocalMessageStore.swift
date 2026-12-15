@@ -205,6 +205,9 @@ actor LocalMessageStore {
         if merged.attachment == nil, merged.available, (merged.errorMessage == nil || merged.isOutgoing) {
             merged.attachment = existing.attachment
         }
+        if merged.replyTo == nil {
+            merged.replyTo = existing.replyTo
+        }
         if rank(existing.status) > rank(incoming.status),
            !(existing.status == .sending && incoming.status == .failed) {
             merged.status = existing.status

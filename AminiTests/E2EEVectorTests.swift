@@ -10,6 +10,7 @@ private struct E2EEVectors: Decodable {
             let blob_base64: String
         }
         struct Message: Decodable {
+            let id: String
             let sender_id: String
             let chat_id: String
             let client_msg_id: String
@@ -43,7 +44,7 @@ final class E2EEVectorTests: XCTestCase {
 #endif
         let url = try XCTUnwrap(bundle.url(forResource: "e2ee-vectors", withExtension: "json"))
         let fixture = try JSONDecoder().decode(E2EEVectors.self, from: try Data(contentsOf: url))
-        XCTAssertEqual(fixture.vectors.count, 3)
+        XCTAssertEqual(fixture.vectors.count, 4)
         return fixture
     }
 
@@ -62,8 +63,20 @@ final class E2EEVectorTests: XCTestCase {
             XCTAssertEqual(keyData.count, 32)
             let opened = try MessageCrypto.open(dataBase64: vector.message.data, ivBase64: vector.message.iv, keyData: keyData, context: context)
             XCTAssertEqual(String(decoding: opened, as: UTF8.self), vector.plaintext_utf8, vector.name)
+            let decodedPayload = ClientMessagePayload.decodeDetailed(opened, type: vector.message.type)
+            if vector.name == "direct-text-reply" {
+                XCTAssertEqual(decodedPayload.content, .text("Согласен"), vector.name)
+                XCTAssertEqual(ClientMessagePayload.decode(opened, type: vector.message.type), .text("Согласен"), vector.name)
+                let original = fixture.vectors.first { $0.name == "direct-text" }
+                XCTAssertEqual(decodedPayload.replyTo?.message_id, "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee0", vector.name)
+                XCTAssertEqual(decodedPayload.replyTo?.message_id, original?.message.id, vector.name)
+                XCTAssertEqual(decodedPayload.replyTo?.sender_id, "11111111-1111-4111-8111-111111111111", vector.name)
+                XCTAssertEqual(decodedPayload.replyTo?.sender_id, original?.message.sender_id, vector.name)
+                XCTAssertEqual(decodedPayload.replyTo?.kind, "text", vector.name)
+                XCTAssertEqual(decodedPayload.replyTo?.preview, "Привет, Amini! 👋", vector.name)
+            }
             if let file = vector.file {
-                guard case .file(let descriptor) = ClientMessagePayload.decode(opened, type: "file") else {
+                guard case .file(let descriptor) = decodedPayload.content else {
                     XCTFail("File description did not decode")
                     continue
                 }

@@ -71,14 +71,15 @@ struct MessageCrypto: Sendable {
         }
     }
 
-    func encryptText(_ text: String, context: MessageContext, deviceKeys: [DeviceEncryptionKey]) throws -> EncryptedPayload {
-        let payload = try ClientMessagePayload.text(text).encoded()
+    func encryptText(_ text: String, replyTo: ClientMessageReplyMetadata? = nil,
+                     context: MessageContext, deviceKeys: [DeviceEncryptionKey]) throws -> EncryptedPayload {
+        let payload = try ClientMessagePayload.text(text, replyTo: replyTo).encoded()
         return try encryptPayload(payload, context: context, deviceKeys: deviceKeys)
     }
 
-    func encryptFileDescription(_ attachment: ClientFileDescription, context: MessageContext,
-                                deviceKeys: [DeviceEncryptionKey]) throws -> EncryptedPayload {
-        try encryptPayload(ClientMessagePayload.file(attachment).encoded(), context: context, deviceKeys: deviceKeys)
+    func encryptFileDescription(_ attachment: ClientFileDescription, replyTo: ClientMessageReplyMetadata? = nil,
+                                context: MessageContext, deviceKeys: [DeviceEncryptionKey]) throws -> EncryptedPayload {
+        try encryptPayload(ClientMessagePayload.file(attachment, replyTo: replyTo).encoded(), context: context, deviceKeys: deviceKeys)
     }
 
     private func encryptPayload(_ payload: Data, context: MessageContext, deviceKeys: [DeviceEncryptionKey]) throws -> EncryptedPayload {
@@ -112,10 +113,10 @@ struct MessageCrypto: Sendable {
     }
 
     func decrypt(dataBase64: String, ivBase64: String, wrappedKeyBase64: String, deviceID: String,
-                 context: MessageContext, type: String) throws -> MessageContent {
+                 context: MessageContext, type: String) throws -> DecodedClientMessagePayload {
         let keyData = try deviceKeyManager.decryptWrappedKey(wrappedKeyBase64, deviceID: deviceID)
         let plaintext = try Self.open(dataBase64: dataBase64, ivBase64: ivBase64, keyData: keyData, context: context)
-        return ClientMessagePayload.decode(plaintext, type: type)
+        return ClientMessagePayload.decodeDetailed(plaintext, type: type)
     }
 
     static func open(dataBase64: String, ivBase64: String, keyData: Data, context: MessageContext) throws -> Data {

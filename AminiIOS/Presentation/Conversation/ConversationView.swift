@@ -166,12 +166,7 @@ struct ConversationView: View {
                             .onAppear { viewModel.send(.loadOlder) }
                     }
                     ForEach(viewModel.state.messages) { message in
-                        MessageBubble(message: message, senderName: viewModel.senderDisplayName(for: message)) {
-                            viewModel.send(.retry(message))
-                        } download: {
-                            viewModel.send(.download(message))
-                        }
-                        .id(message.id)
+                        messageRow(for: message, proxy: proxy)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -201,35 +196,68 @@ struct ConversationView: View {
         }
     }
 
-    private var composer: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Button {
-                showsFilePicker = true
-            } label: {
-                Image(systemName: viewModel.state.isUploadingFile ? "hourglass" : "paperclip")
-                    .font(.title2)
+    private func messageRow(for message: Message, proxy: ScrollViewProxy) -> some View {
+        let reference = message.replyTo
+        let quotedMessage = viewModel.quotedMessage(for: reference)
+        return MessageBubble(
+            message: message,
+            senderName: viewModel.senderDisplayName(for: message),
+            quotedSenderName: reference.map { viewModel.displayName(for: $0, quotedMessage: quotedMessage) },
+            quotedPreview: reference.map { viewModel.replyPreview(for: $0, quotedMessage: quotedMessage) },
+            canOpenQuoted: quotedMessage != nil,
+            canReply: viewModel.canReply(to: message),
+            retry: { viewModel.send(.retry(message)) },
+            download: { viewModel.send(.download(message)) },
+            reply: { viewModel.send(.beginReply(message)) },
+            openQuoted: {
+                guard let reference, quotedMessage != nil else { return }
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo(reference.messageID, anchor: .center)
+                }
             }
-            .disabled(viewModel.state.isUploadingFile || !viewModel.state.canSendFiles)
-            .accessibilityLabel("Прикрепить файл")
-            TextField("Сообщение", text: Binding(
-                get: { viewModel.state.inputText },
-                set: { viewModel.send(.inputChanged($0)) }
-            ), axis: .vertical)
-            .lineLimit(1...5)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(Color(.secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 20))
+        )
+        .id(message.id)
+    }
 
-            Button {
-                viewModel.send(.send)
-            } label: {
-                Image(systemName: viewModel.state.isSending ? "hourglass" : "arrow.up.circle.fill")
-                    .font(.system(size: 32))
-                    .foregroundStyle(Color.accentColor)
+    private var composer: some View {
+        VStack(spacing: 8) {
+            if let replyDraft = viewModel.state.replyDraft {
+                ReplyComposerPreview(
+                    senderName: viewModel.displayName(for: replyDraft),
+                    preview: viewModel.replyPreview(for: replyDraft)
+                ) {
+                    viewModel.send(.cancelReply)
+                }
             }
-            .disabled(viewModel.state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.state.isSending)
-            .accessibilityLabel("Отправить")
+            HStack(alignment: .center, spacing: 10) {
+                Button {
+                    showsFilePicker = true
+                } label: {
+                    Image(systemName: viewModel.state.isUploadingFile ? "hourglass" : "paperclip")
+                        .font(.title2)
+                }
+                .disabled(viewModel.state.isUploadingFile || !viewModel.state.canSendFiles)
+                .accessibilityLabel("Прикрепить файл")
+                TextField("Сообщение", text: Binding(
+                    get: { viewModel.state.inputText },
+                    set: { viewModel.send(.inputChanged($0)) }
+                ), axis: .vertical)
+                .lineLimit(1...5)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Color(.secondarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 20))
+
+                Button {
+                    viewModel.send(.send)
+                } label: {
+                    Image(systemName: viewModel.state.isSending ? "hourglass" : "arrow.up.circle.fill")
+                        .font(.system(size: 32))
+                        .foregroundStyle(Color.accentColor)
+                }
+                .disabled(viewModel.state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.state.isSending)
+                .accessibilityLabel("Отправить")
+            }
         }
         .padding(.horizontal, 12)
         .padding(.top, 10)
@@ -324,10 +352,26 @@ private struct HistoryFilterView: View {
 private struct MessageBubble: View {
     let message: Message
     let senderName: String?
+    let quotedSenderName: String?
+    let quotedPreview: String?
+    let canOpenQuoted: Bool
+    let canReply: Bool
     let retry: () -> Void
     let download: () -> Void
+    let reply: () -> Void
+    let openQuoted: () -> Void
+    @State private var replyDragOffset: CGFloat = 0
 
     var body: some View {
+        ZStack(alignment: .leading) {
+            replySwipeIndicator
+            rowContent
+                .offset(x: replyDragOffset)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var rowContent: some View {
         HStack {
             if message.isOutgoing { Spacer(minLength: 40) }
             VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 4) {
@@ -337,6 +381,21 @@ private struct MessageBubble: View {
                         .foregroundStyle(Color.accentColor)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
+                }
+                if let quotedSenderName, let quotedPreview {
+                    Group {
+                        if canOpenQuoted {
+                            Button(action: openQuoted) {
+                                ReplyQuoteView(senderName: quotedSenderName, preview: quotedPreview,
+                                               isOutgoing: message.isOutgoing)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            ReplyQuoteView(senderName: quotedSenderName, preview: quotedPreview,
+                                           isOutgoing: message.isOutgoing)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Text(message.displayText)
                     .font(.body)
@@ -373,8 +432,48 @@ private struct MessageBubble: View {
             .background(message.isOutgoing ? Color.accentColor : Color(.secondarySystemGroupedBackground))
             .clipShape(RoundedRectangle(cornerRadius: 18))
             .frame(maxWidth: 290, alignment: message.isOutgoing ? .trailing : .leading)
+            .contextMenu {
+                if canReply {
+                    Button(action: reply) {
+                        Label("Ответить", systemImage: "arrowshape.turn.up.left")
+                    }
+                }
+            }
+            .simultaneousGesture(replyDragGesture)
             if !message.isOutgoing { Spacer(minLength: 40) }
         }
+    }
+
+    private var replySwipeIndicator: some View {
+        Image(systemName: "arrowshape.turn.up.left.circle.fill")
+            .font(.title2)
+            .foregroundStyle(Color.accentColor)
+            .opacity(min(Double(replyDragOffset / 52), 1))
+            .scaleEffect(0.75 + min(replyDragOffset / 160, 0.25))
+            .padding(.leading, 16)
+    }
+
+    private var replyDragGesture: some Gesture {
+        DragGesture(minimumDistance: 25)
+            .onChanged { value in
+                guard canReply else { return }
+                let horizontal = value.translation.width
+                let vertical = abs(value.translation.height)
+                guard horizontal > 0, horizontal > vertical else {
+                    replyDragOffset = 0
+                    return
+                }
+                replyDragOffset = min(horizontal * 0.6, 72)
+            }
+            .onEnded { value in
+                let shouldReply = canReply && value.translation.width > 64 && abs(value.translation.height) < 48
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                    replyDragOffset = 0
+                }
+                if shouldReply {
+                    reply()
+                }
+            }
     }
 
     @ViewBuilder
@@ -393,6 +492,71 @@ private struct MessageBubble: View {
         case .received, .unavailable:
             EmptyView()
         }
+    }
+}
+
+private struct ReplyQuoteView: View {
+    let senderName: String
+    let preview: String
+    let isOutgoing: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(isOutgoing ? Color.white : Color.accentColor)
+                .frame(width: 3)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(senderName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isOutgoing ? Color.white : Color.accentColor)
+                    .lineLimit(1)
+                Text(preview)
+                    .font(.caption)
+                    .foregroundStyle(isOutgoing ? Color.white.opacity(0.86) : Color.primary)
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(isOutgoing ? Color.white.opacity(0.16) : Color.accentColor.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+private struct ReplyComposerPreview: View {
+    let senderName: String
+    let preview: String
+    let cancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Color.accentColor)
+                .frame(width: 3)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Ответ: \(senderName)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .lineLimit(1)
+                Text(preview)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: cancel) {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+            }
+            .accessibilityLabel("Отменить ответ")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 }
 

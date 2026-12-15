@@ -23,6 +23,7 @@ final class ConversationViewModel: ObservableObject {
         var errorMessage: String?
         var subtitle: String?
         var senderNames: [String: String] = [:]
+        var replyDraft: Message?
     }
 
     enum Action {
@@ -36,6 +37,8 @@ final class ConversationViewModel: ObservableObject {
         case dismissDownload
         case approveKeyTrust
         case setHistoryFilter(MessageHistoryFilter?)
+        case beginReply(Message)
+        case cancelReply
     }
 
     @Published private(set) var state = State()
@@ -89,6 +92,65 @@ final class ConversationViewModel: ObservableObject {
                                 senderNames: state.senderNames, senderNamesReady: senderNamesReady)
     }
 
+    func canReply(to message: Message) -> Bool {
+        if let resolvedChatID, message.chatID != resolvedChatID { return false }
+        return MessageReplyReference.make(replyingTo: message) != nil
+    }
+
+    func quotedMessage(for reference: MessageReplyReference?) -> Message? {
+        guard let reference else { return nil }
+        return state.messages.first { $0.id == reference.messageID }
+    }
+
+    func displayName(for message: Message) -> String {
+        if message.isOutgoing { return "Вы" }
+        if let senderName = senderDisplayName(for: message) { return senderName }
+        if chat?.kind == .direct { return state.title }
+        return message.senderID
+    }
+
+    func displayName(for reference: MessageReplyReference, quotedMessage: Message?) -> String {
+        if let quotedMessage { return displayName(for: quotedMessage) }
+        let senderID = reference.senderID.lowercased()
+        if chat?.kind == .group {
+            return state.senderNames[senderID] ?? reference.senderID
+        }
+        return senderID == effectivePeerID?.lowercased() ? state.title : "Вы"
+    }
+
+    func replyPreview(for message: Message) -> String {
+        let rawContent: String?
+        switch message.type {
+        case .text:
+            rawContent = message.text
+        case .file:
+            rawContent = message.attachment?.name
+        case .unknown:
+            rawContent = nil
+        }
+        if let preview = MessageReplyReference.normalizedPreview(rawContent) {
+            return preview
+        }
+        if message.type == .text, message.text != nil {
+            return "Пустое сообщение"
+        }
+        return "Сообщение недоступно"
+    }
+
+    func replyPreview(for reference: MessageReplyReference, quotedMessage: Message?) -> String {
+        if let quotedMessage, quotedMessage.available, quotedMessage.errorMessage == nil {
+            switch quotedMessage.type {
+            case .text where quotedMessage.text != nil:
+                return replyPreview(for: quotedMessage)
+            case .file where quotedMessage.attachment != nil:
+                return replyPreview(for: quotedMessage)
+            default:
+                break
+            }
+        }
+        return reference.preview ?? "Исходное сообщение недоступно"
+    }
+
     func send(_ action: Action) {
         switch action {
         case .start:
@@ -118,6 +180,11 @@ final class ConversationViewModel: ObservableObject {
             if didStart {
                 if state.isLoading { pendingFilterRefresh = true } else { refreshHistory() }
             }
+        case .beginReply(let message):
+            guard canReply(to: message) else { return }
+            state.replyDraft = message
+        case .cancelReply:
+            state.replyDraft = nil
         }
     }
 
@@ -248,6 +315,9 @@ final class ConversationViewModel: ObservableObject {
 
     private func sendFile(_ url: URL) {
         guard !state.isUploadingFile, state.canSendFiles, let chatID = resolvedChatID else { return }
+        let replyDraft = state.replyDraft
+        let replyReference = replyDraft.flatMap { MessageReplyReference.make(replyingTo: $0) }
+        state.replyDraft = nil
         state.isUploadingFile = true
         #if os(iOS)
         let access = url.startAccessingSecurityScopedResource()
@@ -264,10 +334,13 @@ final class ConversationViewModel: ObservableObject {
                    fileSize + 16 > 25 * 1024 * 1024 { throw AppError.unsupportedPayload }
                 let bytes = try Data(contentsOf: url)
                 _ = try await self.messageRepository.sendFile(bytes, name: url.lastPathComponent,
-                                                              mime: mime, chatID: chatID)
+                                                              mime: mime, chatID: chatID, replyTo: replyReference)
                 self.state.errorMessage = nil
             } catch {
                 self.state.errorMessage = error.localizedDescription
+                if self.state.replyDraft == nil {
+                    self.state.replyDraft = replyDraft
+                }
             }
         }
     }
@@ -482,8 +555,10 @@ final class ConversationViewModel: ObservableObject {
     private func sendMessage() {
         let text = state.inputText
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !state.isSending else { return }
+        let replyReference = state.replyDraft.flatMap { MessageReplyReference.make(replyingTo: $0) }
         state.isSending = true
         state.inputText = ""
+        state.replyDraft = nil
         state.errorMessage = nil
         Task { [weak self] in
             guard let self else { return }
@@ -492,7 +567,8 @@ final class ConversationViewModel: ObservableObject {
                 let message = try await self.messageRepository.sendText(
                     text,
                     chatID: self.chat?.id,
-                    recipientID: self.chat == nil ? self.effectivePeerID : nil
+                    recipientID: self.chat == nil ? self.effectivePeerID : nil,
+                    replyTo: replyReference
                 )
                 self.resolvedChatID = message.chatID
                 await self.refreshKeyTrustChanges()

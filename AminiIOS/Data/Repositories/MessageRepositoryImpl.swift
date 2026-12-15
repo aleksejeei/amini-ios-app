@@ -146,7 +146,7 @@ actor MessageRepositoryImpl: MessageRepository {
     }
 
     @discardableResult
-    func sendText(_ text: String, chatID: String?, recipientID: String?) async throws -> Message {
+    func sendText(_ text: String, chatID: String?, recipientID: String?, replyTo: MessageReplyReference?) async throws -> Message {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw AppError.operationFailed("Введите сообщение") }
         guard text.unicodeScalars.count <= 4000 else { throw AppError.operationFailed("Сообщение слишком длинное.") }
@@ -160,6 +160,9 @@ actor MessageRepositoryImpl: MessageRepository {
             storageChatID = DirectChatID.make(firstUserID: currentUser.id, secondUserID: recipientID)
         } else {
             throw AppError.invalidResponse
+        }
+        if let replyTo {
+            try await validateReplyTarget(replyTo, chatID: storageChatID)
         }
 
         let clientMessageID = UUID().uuidString.lowercased()
@@ -177,7 +180,8 @@ actor MessageRepositoryImpl: MessageRepository {
             isOutgoing: true,
             recipientID: recipientID?.lowercased(),
             errorMessage: nil,
-            senderDeviceID: await sessionStore.deviceID() ?? profileStore.loadDeviceID()
+            senderDeviceID: await sessionStore.deviceID() ?? profileStore.loadDeviceID(),
+            replyTo: replyTo
         )
         try await messageStore.upsertDurably(local)
         await updateChatPreview(local)
@@ -199,12 +203,15 @@ actor MessageRepositoryImpl: MessageRepository {
         }
     }
 
-    func sendFile(_ bytes: Data, name: String, mime: String, chatID: String) async throws -> Message {
+    func sendFile(_ bytes: Data, name: String, mime: String, chatID: String, replyTo: MessageReplyReference?) async throws -> Message {
         guard !bytes.isEmpty, bytes.count + 16 <= 25 * 1024 * 1024,
               !name.isEmpty, name != ".", name != "..", !name.contains("\\"),
               name == URL(fileURLWithPath: name).lastPathComponent,
               !mime.isEmpty else { throw AppError.unsupportedPayload }
         guard let session = await sessionStore.currentSession() else { throw AppError.missingSession }
+        if let replyTo {
+            try await validateReplyTarget(replyTo, chatID: chatID)
+        }
         let clientID = UUID().uuidString.lowercased()
         let context = try MessageContext(chatID: chatID, clientMessageID: clientID,
                                          senderDeviceID: session.deviceID)
@@ -218,7 +225,8 @@ actor MessageRepositoryImpl: MessageRepository {
         var local = Message(id: "local-\(clientID)", chatID: chatID, senderID: session.user.id,
                             clientMessageID: clientID, seq: nil, type: .file, text: nil, createdAt: Date(),
                             available: true, status: .sending, isOutgoing: true, recipientID: nil,
-                            errorMessage: nil, attachment: attachment, senderDeviceID: session.deviceID)
+                            errorMessage: nil, attachment: attachment, senderDeviceID: session.deviceID,
+                            replyTo: replyTo)
         try await messageStore.upsertDurably(local)
         await updateChatPreview(local)
         bus.yield(.messageUpserted(local))
@@ -421,6 +429,18 @@ actor MessageRepositoryImpl: MessageRepository {
         }
     }
 
+    private func isSuccessfullyDecrypted(_ message: Message) -> Bool {
+        guard message.available, message.errorMessage == nil else { return false }
+        switch message.type {
+        case .text:
+            return message.text != nil
+        case .file:
+            return message.attachment != nil
+        case .unknown:
+            return false
+        }
+    }
+
     private func processMessageDTO(_ dto: MessageDTO, acknowledge: Bool = true,
                                    expectedIdentity: SessionIdentity? = nil) async throws {
         guard UUID(uuidString: dto.id) != nil, UUID(uuidString: dto.senderID) != nil,
@@ -445,9 +465,29 @@ actor MessageRepositoryImpl: MessageRepository {
                 }
                 let context = try MessageContext(chatID: dto.chatID, clientMessageID: dto.clientMessageID,
                                                  senderDeviceID: dto.senderDeviceID)
-                let content = try crypto.decrypt(dataBase64: data, ivBase64: iv, wrappedKeyBase64: key,
+                let decoded = try crypto.decrypt(dataBase64: data, ivBase64: iv, wrappedKeyBase64: key,
                                                  deviceID: deviceID, context: context, type: dto.type)
-                switch content {
+                if let replyMetadata = decoded.replyTo,
+                   let replyKind = MessageType(rawValue: replyMetadata.kind),
+                   replyKind == .text || replyKind == .file {
+                    var verifiedSenderID = replyMetadata.sender_id
+                    var verifiedKind = replyKind
+                    let cachedMessages = await messageStore.messages(chatID: dto.chatID)
+                    if let original = cachedMessages.first(where: { $0.id == replyMetadata.message_id }),
+                       isSuccessfullyDecrypted(original) {
+                        verifiedSenderID = original.senderID.lowercased()
+                        if original.type == .text || original.type == .file {
+                            verifiedKind = original.type
+                        }
+                    }
+                    message.replyTo = MessageReplyReference(
+                        messageID: replyMetadata.message_id,
+                        senderID: verifiedSenderID,
+                        kind: verifiedKind,
+                        preview: replyMetadata.preview
+                    )
+                }
+                switch decoded.content {
                 case .text(let text):
                     message.text = text
                 case .file(let file):
@@ -717,6 +757,27 @@ actor MessageRepositoryImpl: MessageRepository {
         return false
     }
 
+    private func clientReplyMetadata(for reply: MessageReplyReference) throws -> ClientMessageReplyMetadata {
+        guard let metadata = ClientMessageReplyMetadata.make(
+            messageID: reply.messageID,
+            senderID: reply.senderID,
+            kind: reply.kind.rawValue,
+            preview: reply.preview
+        ) else { throw AppError.unsupportedPayload }
+        return metadata
+    }
+
+    private func validateReplyTarget(_ reply: MessageReplyReference, chatID: String) async throws {
+        _ = try clientReplyMetadata(for: reply)
+        let messages = await messageStore.messages(chatID: chatID)
+        guard let original = messages.first(where: { $0.id == reply.messageID }),
+              original.available,
+              original.type == reply.kind,
+              original.senderID.lowercased() == reply.senderID.lowercased() else {
+            throw AppError.unsupportedPayload
+        }
+    }
+
     private func makePayload(_ message: Message, context: MessageContext) async throws -> PreparedPayload {
         let recipients = try await encryptionRecipients(context: context, recipientID: message.recipientID,
                                                         currentUserID: message.senderID)
@@ -724,17 +785,20 @@ actor MessageRepositoryImpl: MessageRepository {
         if message.type == .text, let text = message.text {
             mentionedUserIDs = await resolveMentionedUserIDs(in: text, participantIDs: recipients.userIDs)
         }
+        let replyMetadata = try message.replyTo.map { try clientReplyMetadata(for: $0) }
         let encrypted: EncryptedPayload
         switch message.type {
         case .text:
             guard let text = message.text else { throw AppError.unsupportedPayload }
-            encrypted = try crypto.encryptText(text, context: context, deviceKeys: recipients.keys)
+            encrypted = try crypto.encryptText(text, replyTo: replyMetadata, context: context, deviceKeys: recipients.keys)
         case .file:
             guard let file = message.attachment else { throw AppError.unsupportedPayload }
             encrypted = try crypto.encryptFileDescription(
                 ClientFileDescription(fileID: file.fileID, name: file.name, mime: file.mime, size: file.size,
                                       keyBase64: file.fileKeyBase64, ivBase64: file.fileIVBase64),
-                context: context, deviceKeys: recipients.keys
+                replyTo: replyMetadata,
+                context: context,
+                deviceKeys: recipients.keys
             )
         default:
             throw AppError.unsupportedPayload
