@@ -12,6 +12,7 @@ final class AppContainer: ObservableObject {
     let serverConfigurationStore: ServerConfigurationStore
     let networkMonitor: NetworkMonitor
     let appLockStore: AppLockStore
+    let bottomActionSheetPresenter: BottomActionSheetPresenter
 
     private let sessionStore: SessionStore
     private let keychainStore: KeychainStore
@@ -113,6 +114,7 @@ final class AppContainer: ObservableObject {
         self.serverConfigurationStore = serverStore
         self.networkMonitor = NetworkMonitor()
         self.appLockStore = AppLockStore(keychain: keychain)
+        self.bottomActionSheetPresenter = BottomActionSheetPresenter()
         self.sessionStore = sessionStore
         self.keychainStore = keychain
         self.profileStore = profileStore

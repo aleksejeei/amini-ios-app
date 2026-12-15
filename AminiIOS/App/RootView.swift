@@ -4,6 +4,7 @@ import SwiftUI
 struct RootView: View {
     @EnvironmentObject private var container: AppContainer
     @EnvironmentObject private var appLockStore: AppLockStore
+    @EnvironmentObject private var bottomActionSheetPresenter: BottomActionSheetPresenter
 
     var body: some View {
         Group {
@@ -19,6 +20,9 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: container.isAuthenticated)
         .animation(.easeInOut(duration: 0.2), value: appLockStore.state.isLocked)
+        .overlay {
+            BottomActionSheetOverlay(presenter: bottomActionSheetPresenter)
+        }
     }
 }
 

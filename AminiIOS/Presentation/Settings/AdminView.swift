@@ -74,9 +74,9 @@ final class AdminViewModel: ObservableObject {
 @MainActor
 struct AdminView: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var bottomActionSheetPresenter: BottomActionSheetPresenter
     @StateObject private var model: AdminViewModel
     @State private var eventFilter = ""
-    @State private var bottomActionSheet: BottomActionSheetModel?
 
     init(model: AdminViewModel) {
         _model = StateObject(wrappedValue: model)
@@ -167,11 +167,10 @@ struct AdminView: View {
                 }
             }
         }
-        .bottomActionSheet(item: $bottomActionSheet)
     }
 
     private func confirmAction(for user: AdminUser, action: String) {
-        bottomActionSheet = BottomActionSheetModel(
+        bottomActionSheetPresenter.present(BottomActionSheetModel(
             title: "Подтвердить действие для \(user.username)?",
             message: action == "delete"
                 ? "Удаление аккаунта необратимо."
@@ -181,6 +180,6 @@ struct AdminView: View {
                     self.model.changeStatus(user, action: action)
                 }
             ]
-        )
+        ))
     }
 }

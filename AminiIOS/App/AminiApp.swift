@@ -14,6 +14,7 @@ struct AminiApp: App {
             RootView()
                 .environmentObject(container)
                 .environmentObject(container.appLockStore)
+                .environmentObject(container.bottomActionSheetPresenter)
                 .task {
                     await container.bootstrap()
                 }

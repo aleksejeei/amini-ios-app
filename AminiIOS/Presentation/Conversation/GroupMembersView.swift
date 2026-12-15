@@ -104,9 +104,9 @@ final class GroupMembersViewModel: ObservableObject {
 @MainActor
 struct GroupMembersView: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var bottomActionSheetPresenter: BottomActionSheetPresenter
     @StateObject private var model: GroupMembersViewModel
     @State private var query = ""
-    @State private var bottomActionSheet: BottomActionSheetModel?
 
     init(model: GroupMembersViewModel) {
         _model = StateObject(wrappedValue: model)
@@ -168,12 +168,11 @@ struct GroupMembersView: View {
                 }
             }
             .task { model.load() }
-            .bottomActionSheet(item: $bottomActionSheet)
         }
     }
 
     private func confirmRemoval(of member: GroupMember) {
-        bottomActionSheet = BottomActionSheetModel(
+        bottomActionSheetPresenter.present(BottomActionSheetModel(
             title: "Исключить участника?",
             message: "\(model.displayName(for: member)) будет удалён из группы.",
             actions: [
@@ -181,6 +180,6 @@ struct GroupMembersView: View {
                     self.model.remove(member)
                 }
             ]
-        )
+        ))
     }
 }

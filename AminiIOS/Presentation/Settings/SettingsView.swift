@@ -6,6 +6,7 @@ import UIKit
 struct SettingsView: View {
     @EnvironmentObject private var container: AppContainer
     @EnvironmentObject private var appLockStore: AppLockStore
+    @EnvironmentObject private var bottomActionSheetPresenter: BottomActionSheetPresenter
     @StateObject private var viewModel: SettingsViewModel
     @State private var showsPasswordSheet = false
     @State private var devicePendingRename: Device?
@@ -16,7 +17,6 @@ struct SettingsView: View {
     @State private var backupForRecovery: KeyBackupInfo?
     @State private var showsRevokedDevices = false
     @State private var appLockSheetMode: AppLockSettingsMode?
-    @State private var bottomActionSheet: BottomActionSheetModel?
 
     init(viewModel: SettingsViewModel) {
         _viewModel = StateObject(wrappedValue: viewModel)
@@ -110,7 +110,6 @@ struct SettingsView: View {
                 devicePendingRename = nil
             }
         }
-        .bottomActionSheet(item: $bottomActionSheet)
     }
 
     private var accountSection: some View {
@@ -152,7 +151,7 @@ struct SettingsView: View {
         Section("Безопасность") {
             Button {
                 if appLockStore.state.isEnabled {
-                    bottomActionSheet = BottomActionSheetModel(
+                    bottomActionSheetPresenter.present(BottomActionSheetModel(
                         title: "Код-пароль",
                         actions: [
                             .init("Изменить код-пароль") {
@@ -162,7 +161,7 @@ struct SettingsView: View {
                                 self.appLockSheetMode = .disable
                             }
                         ]
-                    )
+                    ))
                 } else {
                     appLockSheetMode = .setup
                 }
@@ -263,7 +262,7 @@ struct SettingsView: View {
                         devicePendingRename = device
                     }
                     Button("Отозвать") {
-                        bottomActionSheet = BottomActionSheetModel(
+                        bottomActionSheetPresenter.present(BottomActionSheetModel(
                             title: "Отозвать устройство?",
                             message: "«\(device.name)» потеряет доступ к аккаунту. Это действие нельзя отменить.",
                             actions: [
@@ -271,7 +270,7 @@ struct SettingsView: View {
                                     self.viewModel.send(.revokeDevice(device))
                                 }
                             ]
-                        )
+                        ))
                     }
                     .foregroundStyle(.red)
                 }
@@ -296,7 +295,7 @@ struct SettingsView: View {
                                 .disabled(viewModel.state.isProcessingBackup)
                         }
                         Button("Удалить копию", role: .destructive) {
-                            bottomActionSheet = BottomActionSheetModel(
+                            bottomActionSheetPresenter.present(BottomActionSheetModel(
                                 title: "Удалить резервную копию?",
                                 message: "Доступ к старой истории на новом устройстве может быть утрачен.",
                                 actions: [
@@ -304,7 +303,7 @@ struct SettingsView: View {
                                         self.viewModel.send(.deleteBackup(backup.deviceID))
                                     }
                                 ]
-                            )
+                            ))
                         }
                         .disabled(viewModel.state.isProcessingBackup)
                     }
@@ -326,7 +325,7 @@ struct SettingsView: View {
                     .foregroundStyle(.red)
             }
             Button(role: .destructive) {
-                bottomActionSheet = BottomActionSheetModel(
+                bottomActionSheetPresenter.present(BottomActionSheetModel(
                     title: "Выйти из аккаунта?",
                     message: "На этом устройстве будут удалены локальные копии сообщений, включая неотправленные.",
                     actions: [
@@ -334,7 +333,7 @@ struct SettingsView: View {
                             self.viewModel.send(.logout)
                         }
                     ]
-                )
+                ))
             } label: {
                 Text("Выйти")
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -345,7 +344,7 @@ struct SettingsView: View {
 
         Section {
             Button(role: .destructive) {
-                bottomActionSheet = BottomActionSheetModel(
+                bottomActionSheetPresenter.present(BottomActionSheetModel(
                     title: "Удалить аккаунт навсегда?",
                     message: "Аккаунт будет анонимизирован, устройства и сессии отозваны. Это действие необратимо.",
                     actions: [
@@ -353,7 +352,7 @@ struct SettingsView: View {
                             self.viewModel.send(.deleteAccount)
                         }
                     ]
-                )
+                ))
             } label: {
                 HStack {
                     if viewModel.state.isDeletingAccount {

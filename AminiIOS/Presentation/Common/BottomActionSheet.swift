@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 struct BottomActionSheetModel: Identifiable {
     struct Action: Identifiable {
@@ -39,27 +40,33 @@ struct BottomActionSheetModel: Identifiable {
     }
 }
 
-extension View {
-    func bottomActionSheet(item: Binding<BottomActionSheetModel?>) -> some View {
-        modifier(BottomActionSheetModifier(item: item))
+@MainActor
+final class BottomActionSheetPresenter: ObservableObject {
+    @Published private(set) var current: BottomActionSheetModel?
+
+    func present(_ sheet: BottomActionSheetModel) {
+        current = sheet
+    }
+
+    func dismiss() {
+        current = nil
     }
 }
 
-private struct BottomActionSheetModifier: ViewModifier {
-    @Binding var item: BottomActionSheetModel?
+struct BottomActionSheetOverlay: View {
+    @ObservedObject var presenter: BottomActionSheetPresenter
 
-    func body(content: Content) -> some View {
+    var body: some View {
         ZStack {
-            content
-            if let sheet = item {
+            if let sheet = presenter.current {
                 Color.black.opacity(0.30)
                     .ignoresSafeArea()
-                    .onTapGesture { item = nil }
+                    .onTapGesture { presenter.dismiss() }
                     .transition(.opacity)
                 VStack {
                     Spacer(minLength: 0)
                     BottomActionSheetPanel(sheet: sheet) {
-                        item = nil
+                        presenter.dismiss()
                     }
                     .padding(.horizontal, 12)
                     .padding(.bottom, 10)
@@ -68,13 +75,19 @@ private struct BottomActionSheetModifier: ViewModifier {
                 .zIndex(2)
             }
         }
-        .animation(.spring(response: 0.30, dampingFraction: 0.86), value: item != nil)
+        .animation(.spring(response: 0.30, dampingFraction: 0.86), value: presenter.current != nil)
     }
 }
 
 private struct BottomActionSheetPanel: View {
     let sheet: BottomActionSheetModel
     let dismiss: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 26, style: .continuous)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -123,15 +136,22 @@ private struct BottomActionSheetPanel: View {
         }
         .frame(maxWidth: 430)
         .background {
-            LiquidGlassBackground(
-                cornerRadius: 26,
-                material: .regularMaterial,
-                shadowOpacity: 0.24,
-                shadowRadius: 18,
-                shadowY: 8,
-                darkOverlayOpacity: 0.10
-            )
+            shape
+                .fill(Color(.systemGray5))
+                .overlay {
+                    shape.strokeBorder(
+                        Color.white.opacity(colorScheme == .dark ? 0.10 : 0.28),
+                        lineWidth: 1
+                    )
+                }
+                .compositingGroup()
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark ? 0.38 : 0.18),
+                    radius: 18,
+                    x: 0,
+                    y: 8
+                )
         }
-        .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .contentShape(shape)
     }
 }
