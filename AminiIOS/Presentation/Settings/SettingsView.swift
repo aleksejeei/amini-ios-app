@@ -5,6 +5,7 @@ import UIKit
 @MainActor
 struct SettingsView: View {
     @EnvironmentObject private var container: AppContainer
+    @EnvironmentObject private var appLockStore: AppLockStore
     @StateObject private var viewModel: SettingsViewModel
     @State private var showsPasswordSheet = false
     @State private var devicePendingRevocation: Device?
@@ -18,6 +19,8 @@ struct SettingsView: View {
     @State private var backupForRecovery: KeyBackupInfo?
     @State private var backupPendingDeletion: KeyBackupInfo?
     @State private var showsRevokedDevices = false
+    @State private var appLockSheetMode: AppLockSettingsMode?
+    @State private var showsAppLockActions = false
 
     init(viewModel: SettingsViewModel) {
         _viewModel = StateObject(wrappedValue: viewModel)
@@ -61,6 +64,23 @@ struct SettingsView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .liquidGlassNavigationBar()
             }
+        }
+        .sheet(isPresented: Binding(
+            get: { appLockSheetMode != nil },
+            set: { if !$0 { appLockSheetMode = nil } }
+        )) {
+            if let appLockSheetMode {
+                AppLockSettingsSheet(mode: appLockSheetMode)
+            }
+        }
+        .confirmationDialog("Код-пароль", isPresented: $showsAppLockActions) {
+            Button("Изменить код-пароль") {
+                appLockSheetMode = .change
+            }
+            Button("Отключить код-пароль", role: .destructive) {
+                appLockSheetMode = .disable
+            }
+            Button("Отмена", role: .cancel) {}
         }
         .sheet(item: $backupForRecovery, onDismiss: { recoveryPassword = "" }) { backup in
             NavigationStack {
@@ -193,6 +213,23 @@ struct SettingsView: View {
 
     private var securitySection: some View {
         Section("Безопасность") {
+            Button {
+                if appLockStore.state.isEnabled {
+                    showsAppLockActions = true
+                } else {
+                    appLockSheetMode = .setup
+                }
+            } label: {
+                HStack {
+                    Image(systemName: appLockStore.state.isEnabled ? "lock.fill" : "lock.open")
+                        .foregroundStyle(appLockStore.state.isEnabled ? Color.green : Color.secondary)
+                    Text("Код-пароль")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text(appLockStore.state.isEnabled ? "Включен" : "Выключен")
+                        .foregroundStyle(.secondary)
+                }
+            }
             Button("Сменить пароль") {
                 showsPasswordSheet = true
             }

@@ -37,6 +37,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         AminiAPIBaseURL: $(AMINI_API_BASE_URL)
         NSLocalNetworkUsageDescription: Amini использует локальную сеть только для подключения к выбранному вами серверу.
+        NSFaceIDUsageDescription: Face ID используется для разблокировки Amini вместо код-пароля.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     settings:

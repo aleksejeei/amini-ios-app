@@ -3,10 +3,13 @@ import SwiftUI
 @MainActor
 struct RootView: View {
     @EnvironmentObject private var container: AppContainer
+    @EnvironmentObject private var appLockStore: AppLockStore
 
     var body: some View {
         Group {
-            if container.isRestoringSession {
+            if appLockStore.state.isLocked {
+                AppLockView()
+            } else if container.isRestoringSession {
                 SplashView()
             } else if container.isAuthenticated {
                 MainTabView()
@@ -15,6 +18,7 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: container.isAuthenticated)
+        .animation(.easeInOut(duration: 0.2), value: appLockStore.state.isLocked)
     }
 }
 

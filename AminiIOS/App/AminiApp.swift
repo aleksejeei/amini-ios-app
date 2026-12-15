@@ -13,6 +13,7 @@ struct AminiApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(container)
+                .environmentObject(container.appLockStore)
                 .task {
                     await container.bootstrap()
                 }
