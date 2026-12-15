@@ -95,16 +95,25 @@ struct AdminView: View {
                         Text(user.username)
                         Text("\(user.role) · \(user.status) · \(user.id)")
                             .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if !model.isSelf(user) {
-                            HStack {
-                                Button(user.status == "blocked" ? "Разблокировать" : "Заблокировать") {
-                                    confirmAction(for: user, action: user.status == "blocked" ? "unblock" : "block")
-                                }
-                                Button("Удалить", role: .destructive) {
-                                    confirmAction(for: user, action: "delete")
-                                }
+                            Button(role: .destructive) {
+                                confirmAction(for: user, action: "delete")
+                            } label: {
+                                Label("Удалить", systemImage: "trash")
                             }
-                            .buttonStyle(.borderless)
+                            .disabled(model.isWorking)
+
+                            Button {
+                                confirmAction(for: user, action: user.status == "blocked" ? "unblock" : "block")
+                            } label: {
+                                Label(
+                                    user.status == "blocked" ? "Разблокировать" : "Заблокировать",
+                                    systemImage: user.status == "blocked" ? "lock.open" : "lock"
+                                )
+                            }
+                            .tint(user.status == "blocked" ? .green : .orange)
                             .disabled(model.isWorking)
                         }
                     }

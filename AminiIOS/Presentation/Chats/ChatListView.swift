@@ -50,9 +50,6 @@ struct ChatListView: View {
                     .accessibilityLabel("Новый чат")
                 }
             }
-            .refreshable {
-                viewModel.refresh()
-            }
             .sheet(isPresented: $showsNewChat, onDismiss: openPendingConversation) {
                 NewChatView(
                     viewModel: container.makeNewChatViewModel(),

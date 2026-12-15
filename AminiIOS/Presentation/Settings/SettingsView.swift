@@ -255,26 +255,33 @@ struct SettingsView: View {
                 }
             }
             Spacer()
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if !device.isRevoked {
-                VStack(alignment: .trailing, spacing: 6) {
-                    Button("Переименовать") {
-                        deviceRenameText = device.name
-                        devicePendingRename = device
-                    }
-                    Button("Отозвать") {
-                        bottomActionSheetPresenter.present(BottomActionSheetModel(
-                            title: "Отозвать устройство?",
-                            message: "«\(device.name)» потеряет доступ к аккаунту. Это действие нельзя отменить.",
-                            actions: [
-                                .init("Отозвать", role: .destructive) {
-                                    self.viewModel.send(.revokeDevice(device))
-                                }
-                            ]
-                        ))
-                    }
-                    .foregroundStyle(.red)
+                Button(role: .destructive) {
+                    bottomActionSheetPresenter.present(BottomActionSheetModel(
+                        title: "Отозвать устройство?",
+                        message: "«\(device.name)» потеряет доступ к аккаунту. Это действие нельзя отменить.",
+                        actions: [
+                            .init("Отозвать", role: .destructive) {
+                                self.viewModel.send(.revokeDevice(device))
+                            }
+                        ]
+                    ))
+                } label: {
+                    Label("Отозвать", systemImage: "iphone.slash")
                 }
-                .font(.caption)
+            }
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            if !device.isRevoked {
+                Button {
+                    deviceRenameText = device.name
+                    devicePendingRename = device
+                } label: {
+                    Label("Переименовать", systemImage: "pencil")
+                }
+                .tint(.blue)
             }
         }
     }

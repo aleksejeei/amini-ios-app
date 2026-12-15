@@ -179,7 +179,8 @@ struct GroupMembersView: View {
                 .init("Исключить", role: .destructive) {
                     self.model.remove(member)
                 }
-            ]
+            ],
+            avoidsBottomDock: false
         ))
     }
 }

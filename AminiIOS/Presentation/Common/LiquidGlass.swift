@@ -18,6 +18,8 @@ enum LiquidGlassRuntime {
 
 enum BottomEdgeLayout {
     static let inset: CGFloat = 20
+    static let dockHeight: CGFloat = 56
+    static let actionSheetBottomInset: CGFloat = inset + dockHeight + 10
 }
 
 struct LiquidGlassBackground: View {
@@ -27,6 +29,7 @@ struct LiquidGlassBackground: View {
     var shadowRadius: CGFloat = 18
     var shadowY: CGFloat = 8
     var darkOverlayOpacity: Double = 0
+    var usesSurfaceGradient = true
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -38,7 +41,9 @@ struct LiquidGlassBackground: View {
         shape
             .fill(material)
             .overlay {
-                shape.fill(surfaceGradient)
+                if usesSurfaceGradient {
+                    shape.fill(surfaceGradient)
+                }
             }
             .overlay {
                 if colorScheme == .dark && darkOverlayOpacity > 0 {

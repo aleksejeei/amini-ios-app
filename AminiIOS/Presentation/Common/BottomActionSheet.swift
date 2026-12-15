@@ -1,6 +1,5 @@
 import Foundation
 import SwiftUI
-import UIKit
 
 struct BottomActionSheetModel: Identifiable {
     struct Action: Identifiable {
@@ -26,17 +25,20 @@ struct BottomActionSheetModel: Identifiable {
     let message: String?
     let actions: [Action]
     let cancelTitle: String
+    let avoidsBottomDock: Bool
 
     init(
         title: String,
         message: String? = nil,
         actions: [Action],
-        cancelTitle: String = "Отмена"
+        cancelTitle: String = "Отмена",
+        avoidsBottomDock: Bool = true
     ) {
         self.title = title
         self.message = message
         self.actions = actions
         self.cancelTitle = cancelTitle
+        self.avoidsBottomDock = avoidsBottomDock
     }
 }
 
@@ -69,9 +71,10 @@ struct BottomActionSheetOverlay: View {
                         presenter.dismiss()
                     }
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, sheet.avoidsBottomDock ? BottomEdgeLayout.actionSheetBottomInset : BottomEdgeLayout.inset)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                .ignoresSafeArea(.container, edges: .bottom)
                 .zIndex(2)
             }
         }
@@ -82,8 +85,6 @@ struct BottomActionSheetOverlay: View {
 private struct BottomActionSheetPanel: View {
     let sheet: BottomActionSheetModel
     let dismiss: () -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: 26, style: .continuous)
@@ -136,21 +137,15 @@ private struct BottomActionSheetPanel: View {
         }
         .frame(maxWidth: 430)
         .background {
-            shape
-                .fill(Color(.systemGray5))
-                .overlay {
-                    shape.strokeBorder(
-                        Color.white.opacity(colorScheme == .dark ? 0.10 : 0.28),
-                        lineWidth: 1
-                    )
-                }
-                .compositingGroup()
-                .shadow(
-                    color: Color.black.opacity(colorScheme == .dark ? 0.38 : 0.18),
-                    radius: 18,
-                    x: 0,
-                    y: 8
-                )
+            LiquidGlassBackground(
+                cornerRadius: 26,
+                material: .regularMaterial,
+                shadowOpacity: 0.24,
+                shadowRadius: 18,
+                shadowY: 8,
+                darkOverlayOpacity: 0.10,
+                usesSurfaceGradient: false
+            )
         }
         .contentShape(shape)
     }
