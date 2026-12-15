@@ -363,7 +363,7 @@ private struct MessageBubble: View {
     @State private var replyDragOffset: CGFloat = 0
 
     var body: some View {
-        ZStack(alignment: .leading) {
+        ZStack(alignment: replyDragOffset < 0 ? .trailing : .leading) {
             replySwipeIndicator
             rowContent
                 .offset(x: replyDragOffset)
@@ -448,9 +448,10 @@ private struct MessageBubble: View {
         Image(systemName: "arrowshape.turn.up.left.circle.fill")
             .font(.title2)
             .foregroundStyle(Color.accentColor)
-            .opacity(min(Double(replyDragOffset / 52), 1))
-            .scaleEffect(0.75 + min(replyDragOffset / 160, 0.25))
-            .padding(.leading, 16)
+            .opacity(min(Double(abs(replyDragOffset) / 52), 1))
+            .scaleEffect(0.75 + min(abs(replyDragOffset) / 160, 0.25))
+            .padding(.leading, replyDragOffset < 0 ? 0 : 16)
+            .padding(.trailing, replyDragOffset < 0 ? 16 : 0)
     }
 
     private var replyDragGesture: some Gesture {
@@ -459,14 +460,14 @@ private struct MessageBubble: View {
                 guard canReply else { return }
                 let horizontal = value.translation.width
                 let vertical = abs(value.translation.height)
-                guard horizontal > 0, horizontal > vertical else {
+                guard abs(horizontal) > vertical else {
                     replyDragOffset = 0
                     return
                 }
-                replyDragOffset = min(horizontal * 0.6, 72)
+                replyDragOffset = max(-72, min(horizontal * 0.6, 72))
             }
             .onEnded { value in
-                let shouldReply = canReply && value.translation.width > 64 && abs(value.translation.height) < 48
+                let shouldReply = canReply && abs(value.translation.width) > 64 && abs(value.translation.height) < 48
                 withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
                     replyDragOffset = 0
                 }
@@ -533,7 +534,7 @@ private struct ReplyComposerPreview: View {
         HStack(spacing: 8) {
             RoundedRectangle(cornerRadius: 1.5)
                 .fill(Color.accentColor)
-                .frame(width: 3)
+                .frame(width: 3, height: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Ответ: \(senderName)")
                     .font(.caption.weight(.semibold))
@@ -554,7 +555,8 @@ private struct ReplyComposerPreview: View {
             .accessibilityLabel("Отменить ответ")
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity)
+        .frame(height: 44)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
