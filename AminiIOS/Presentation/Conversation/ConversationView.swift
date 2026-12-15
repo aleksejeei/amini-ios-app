@@ -11,6 +11,8 @@ struct ConversationView: View {
     @State private var showsGroupMembers = false
     @State private var showsFilePicker = false
     @State private var showsHistoryFilter = false
+    @State private var highlightedMessageID: String?
+    @State private var highlightSequence = 0
 
     private let onBack: (() -> Void)?
 
@@ -207,17 +209,34 @@ struct ConversationView: View {
             quotedPreview: reference.map { viewModel.replyPreview(for: $0, quotedMessage: quotedMessage) },
             canOpenQuoted: quotedMessage != nil,
             canReply: viewModel.canReply(to: message),
+            isHighlighted: highlightedMessageID == message.id,
             retry: { viewModel.send(.retry(message)) },
             download: { viewModel.send(.download(message)) },
             reply: { viewModel.send(.beginReply(message)) },
             openQuoted: {
                 guard let reference, quotedMessage != nil else { return }
+                flashHighlightedMessage(reference.messageID)
                 withAnimation(.easeOut(duration: 0.2)) {
                     proxy.scrollTo(reference.messageID, anchor: .center)
                 }
             }
         )
         .id(message.id)
+    }
+
+    private func flashHighlightedMessage(_ messageID: String) {
+        highlightSequence += 1
+        let sequence = highlightSequence
+        withAnimation(.easeInOut(duration: 0.15)) {
+            highlightedMessageID = messageID
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_300_000_000)
+            guard !Task.isCancelled, sequence == highlightSequence else { return }
+            withAnimation(.easeOut(duration: 0.35)) {
+                highlightedMessageID = nil
+            }
+        }
     }
 
     private var composer: some View {
@@ -357,6 +376,7 @@ private struct MessageBubble: View {
     let quotedPreview: String?
     let canOpenQuoted: Bool
     let canReply: Bool
+    let isHighlighted: Bool
     let retry: () -> Void
     let download: () -> Void
     let reply: () -> Void
@@ -367,6 +387,10 @@ private struct MessageBubble: View {
         ZStack(alignment: .trailing) {
             replySwipeIndicator
             rowContent
+                .background {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(Color.accentColor.opacity(isHighlighted ? 0.12 : 0))
+                }
                 .offset(x: replyDragOffset)
         }
         .frame(maxWidth: .infinity)
@@ -432,6 +456,8 @@ private struct MessageBubble: View {
             .padding(.vertical, 10)
             .background(message.isOutgoing ? Color.accentColor : Color(.secondarySystemGroupedBackground))
             .clipShape(RoundedRectangle(cornerRadius: 18))
+            .shadow(color: Color.accentColor.opacity(isHighlighted ? 0.5 : 0), radius: isHighlighted ? 8 : 0)
+            .scaleEffect(isHighlighted ? 1.015 : 1)
             .frame(maxWidth: 290, alignment: message.isOutgoing ? .trailing : .leading)
             .contextMenu {
                 if canReply {
